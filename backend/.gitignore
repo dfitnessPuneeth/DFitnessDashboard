@@ -7,3 +7,35 @@ __pycache__/
 .env
 .coverage
 htmlcov/
+
+# Firebase Admin credentials must never be committed.
+firebase-service-account.json
+secrets/
+*firebase-adminsdk*.json
+
+.env.*
+!.env.example
+!.env.*.example
+
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.*.example
+
+# Secret directories and credentials
+**/secrets/
+**/*firebase*account*service*.json
+**/*firebase*service*account*.json
+**/*service-account*.json
+**/serviceAccountKey.json
+**/*credentials*.json
+
+# Private keys
+*.pem
+*.key
+
+# Python
+**/.venv/
+**/venv/
+**/__pycache__/
+**/.pytest_cache/

@@ -2,8 +2,20 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Numeric, Text, Uuid, func, text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import (
+    Boolean,
+    Integer,
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKey,
+    Numeric,
+    Text,
+    Uuid,
+    func,
+    text,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
 from app.models.enums import Gender, WorkoutGoal, pg_enum
@@ -24,7 +36,9 @@ class Member(Base):
         ),
     )
 
-    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
     full_name: Mapped[str] = mapped_column(Text, nullable=False)
     phone: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     email: Mapped[str | None] = mapped_column(Text)
@@ -36,24 +50,52 @@ class Member(Base):
     emergency_contact_name: Mapped[str | None] = mapped_column(Text)
     emergency_contact_phone: Mapped[str | None] = mapped_column(Text)
     emergency_contact_relation: Mapped[str | None] = mapped_column(Text)
+    # Private Google Drive file ID; never a public URL or a local filesystem path.
     photo_path: Mapped[str | None] = mapped_column(Text)
+    photo_content_type: Mapped[str | None] = mapped_column(Text)
+    photo_size_bytes: Mapped[int | None] = mapped_column(Integer)
+    photo_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     health_notes: Mapped[str | None] = mapped_column(Text)
     health_consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    whatsapp_opt_in: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    whatsapp_opt_in: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     whatsapp_opt_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    workout_goals: Mapped[list["MemberWorkoutGoal"]] = relationship(
+        back_populates="member",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy="selectin",
+    )
+
+    @property
+    def goals(self) -> list[WorkoutGoal]:
+        """Expose normalized goal rows as a simple enum list for API responses."""
+        return [item.goal for item in self.workout_goals]
 
 
 class MemberWorkoutGoal(Base):
     __tablename__ = "member_workout_goals"
 
-    member_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("members.id", ondelete="CASCADE"), primary_key=True)
-    goal: Mapped[WorkoutGoal] = mapped_column(pg_enum(WorkoutGoal, "workout_goal"), primary_key=True)
+    member_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("members.id", ondelete="CASCADE"), primary_key=True
+    )
+    goal: Mapped[WorkoutGoal] = mapped_column(
+        pg_enum(WorkoutGoal, "workout_goal"), primary_key=True
+    )
+
+    member: Mapped[Member] = relationship(back_populates="workout_goals")
 
 
-from sqlalchemy import Index, func  # noqa: E402
+from sqlalchemy import Index  # noqa: E402
 
 Index("members_name_idx", func.lower(Member.full_name))
 Index("members_email_idx", func.lower(Member.email))

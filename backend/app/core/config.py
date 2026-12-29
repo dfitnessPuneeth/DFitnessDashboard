@@ -8,11 +8,20 @@ class Settings(BaseSettings):
     app_env: str = "development"
     debug: bool = False
     api_v1_prefix: str = "/api/v1"
-    # Local-only fallback. Set DATABASE_URL explicitly in every deployed environment.
-    database_url: str = (
-        "postgresql+psycopg://postgres:postgres@localhost:5432/gymdashboard"
-    )
+    database_url: str = "postgresql+pg8000://postgres:postgres@127.0.0.1:5432/gymdashboard"
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    firebase_project_id: str | None = None
+    firebase_service_account_path: str | None = None
+    firebase_check_revoked: bool = True
+    owner_signup_email: str | None = None
+
+    # Google Drive OAuth (backend only). The refresh token is encrypted at rest.
+    google_drive_client_id: str | None = None
+    google_drive_client_secret: str | None = None
+    google_drive_redirect_uri: str = "http://127.0.0.1:8000/api/v1/integrations/google-drive/callback"
+    google_drive_frontend_origin: str = "http://localhost:5173"
+    google_drive_token_encryption_key: str | None = None
+    google_drive_folder_name: str = "DFitness Member Photos"
 
     model_config = SettingsConfigDict(
         env_file=".env",

@@ -2,61 +2,77 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from 'react'
-import { initialPlans } from './mock-data'
 import type { GymPlan, GymPlanInput } from './types'
+import { fetchAllPlans, patchPlan, postPlan } from './plans-api'
 
 type PlansContextValue = {
   plans: GymPlan[]
-  createPlan: (input: GymPlanInput) => GymPlan
-  updatePlan: (id: string, input: GymPlanInput) => void
-  setPlanActive: (id: string, isActive: boolean) => void
+  isLoading: boolean
+  loadError: string | null
+  refreshPlans: () => Promise<void>
+  createPlan: (input: GymPlanInput) => Promise<GymPlan>
+  updatePlan: (id: string, input: GymPlanInput) => Promise<GymPlan>
+  setPlanActive: (id: string, isActive: boolean) => Promise<GymPlan>
 }
 
 const PlansContext = createContext<PlansContextValue | null>(null)
 
 export function PlansProvider({ children }: { children: ReactNode }) {
-  const [plans, setPlans] = useState<GymPlan[]>(initialPlans)
+  const [plans, setPlans] = useState<GymPlan[]>([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
-  const createPlan = useCallback((input: GymPlanInput) => {
-    const now = new Date().toISOString()
-    const plan: GymPlan = {
-      ...input,
-      id: `plan-${crypto.randomUUID()}`,
-      createdAt: now,
-      updatedAt: now,
+  const refreshPlans = useCallback(async () => {
+    setIsLoading(true)
+    setLoadError(null)
+    try {
+      const result = await fetchAllPlans()
+      setPlans(result)
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Unable to load plans.'
+      setLoadError(message)
+      throw cause
+    } finally {
+      setIsLoading(false)
     }
-    setPlans((current) => [plan, ...current])
-    return plan
   }, [])
 
-  const updatePlan = useCallback((id: string, input: GymPlanInput) => {
-    setPlans((current) =>
-      current.map((plan) =>
-        plan.id === id
-          ? { ...plan, ...input, updatedAt: new Date().toISOString() }
-          : plan,
-      ),
-    )
+  useEffect(() => {
+    void refreshPlans().catch(() => undefined)
+  }, [refreshPlans])
+
+  const createPlan = useCallback(async (input: GymPlanInput) => {
+    const created = await postPlan(input)
+    setPlans((current) => [created, ...current.filter((item) => item.id !== created.id)])
+    return created
   }, [])
 
-  const setPlanActive = useCallback((id: string, isActive: boolean) => {
-    setPlans((current) =>
-      current.map((plan) =>
-        plan.id === id
-          ? { ...plan, isActive, updatedAt: new Date().toISOString() }
-          : plan,
-      ),
-    )
+  const updatePlan = useCallback(async (id: string, input: GymPlanInput) => {
+    const updated = await patchPlan(id, input)
+    setPlans((current) => current.map((item) => item.id === id ? updated : item))
+    return updated
   }, [])
 
-  const value = useMemo(
-    () => ({ plans, createPlan, updatePlan, setPlanActive }),
-    [plans, createPlan, updatePlan, setPlanActive],
-  )
+  const setPlanActive = useCallback(async (id: string, isActive: boolean) => {
+    const updated = await patchPlan(id, { isActive })
+    setPlans((current) => current.map((item) => item.id === id ? updated : item))
+    return updated
+  }, [])
+
+  const value = useMemo(() => ({
+    plans,
+    isLoading,
+    loadError,
+    refreshPlans,
+    createPlan,
+    updatePlan,
+    setPlanActive,
+  }), [plans, isLoading, loadError, refreshPlans, createPlan, updatePlan, setPlanActive])
 
   return <PlansContext.Provider value={value}>{children}</PlansContext.Provider>
 }

@@ -2,15 +2,20 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from 'react'
+import { fetchGymSettings, persistGymSettings } from './settings-api'
 import { initialGymSettings, type GymSettings, type GymSettingsInput } from './types'
 
 type SettingsContextValue = {
   settings: GymSettings
-  saveSettings: (input: GymSettingsInput) => GymSettings
+  isLoading: boolean
+  isSaving: boolean
+  loadError: string | null
+  saveSettings: (input: GymSettingsInput) => Promise<GymSettings>
 }
 
 const SettingsContext = createContext<SettingsContextValue | null>(null)
@@ -38,23 +43,48 @@ function validateSettings(input: GymSettingsInput): GymSettingsInput {
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<GymSettings>(initialGymSettings)
+  const [isLoading, setIsLoading] = useState(true)
+  const [isSaving, setIsSaving] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
-  const saveSettings = useCallback((input: GymSettingsInput) => {
+  useEffect(() => {
+    let active = true
+    fetchGymSettings()
+      .then((loaded) => {
+        if (active) {
+          setSettings(loaded)
+          setLoadError(null)
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setLoadError(error instanceof Error ? error.message : 'Unable to load gym settings.')
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoading(false)
+      })
+    return () => { active = false }
+  }, [])
+
+  const saveSettings = useCallback(async (input: GymSettingsInput) => {
     const validated = validateSettings(input)
-    const next: GymSettings = {
-      ...settings,
-      ...validated,
-      // The first release is configured for Indian gyms; other modules currently
-      // format all dates and currency using these same regional defaults.
-      timezone: 'Asia/Kolkata',
-      currency: 'INR',
-      updatedAt: new Date().toISOString(),
+    setIsSaving(true)
+    try {
+      const updated = await persistGymSettings(validated)
+      setSettings(updated)
+      setLoadError(null)
+      return updated
+    } finally {
+      setIsSaving(false)
     }
-    setSettings(next)
-    return next
-  }, [settings])
+  }, [])
 
-  const value = useMemo(() => ({ settings, saveSettings }), [settings, saveSettings])
+  const value = useMemo(
+    () => ({ settings, isLoading, isSaving, loadError, saveSettings }),
+    [settings, isLoading, isSaving, loadError, saveSettings],
+  )
+
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>
 }
 

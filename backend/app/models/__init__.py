@@ -5,9 +5,10 @@ from app.models.catalog import Membership, Plan
 from app.models.payment import Payment, PaymentEvent
 from app.models.messaging import OwnerNotification, WhatsAppReminder
 from app.models.audit import AuditLog
+from app.models.google_drive import OwnerGoogleDriveIntegration
 
 __all__ = [
     "GymSetting", "Owner", "Member", "MemberWorkoutGoal", "Plan",
     "Membership", "Payment", "PaymentEvent", "WhatsAppReminder",
-    "OwnerNotification", "AuditLog",
+    "OwnerNotification", "AuditLog", "OwnerGoogleDriveIntegration",
 ]

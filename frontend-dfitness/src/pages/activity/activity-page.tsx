@@ -143,7 +143,7 @@ function ActivityRow({ item }: { item: GymActivity }) {
 }
 
 export function ActivityPage() {
-  const { activity } = useActivity()
+  const { activity, total, loading, loadingMore, error, hasMore, loadMore } = useActivity()
   const [query, setQuery] = useState('')
   const [entityFilter, setEntityFilter] = useState<'all' | ActivityEntityType>('all')
   const [actionFilter, setActionFilter] = useState<'all' | ActivityAction>('all')
@@ -208,14 +208,14 @@ export function ActivityPage() {
         ) : (
           <div className="px-6 py-16 text-center">
             <div className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-muted text-muted-foreground"><CalendarDays className="size-5" /></div>
-            <h3 className="mt-3 font-semibold text-foreground">{activity.length ? 'No matching activity' : 'No activity recorded yet'}</h3>
-            <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">{activity.length ? 'Try a different search term, date range, or filter.' : 'Changes made in the Members, Plans, Memberships, Payments, and Reminders modules will appear here during this demo session.'}</p>
+            <h3 className="mt-3 font-semibold text-foreground">{loading ? 'Loading activity…' : activity.length ? 'No matching activity' : 'No activity recorded yet'}</h3>
+            <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">{error ?? (activity.length ? 'Try a different search term, date range, or filter.' : 'Persisted server-side audit events will appear here as gym operations are performed.')}</p>
           </div>
         )}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/20 px-4 py-3 text-xs text-muted-foreground"><span>{filtered.length} of {activity.length} events shown</span><span>In-memory demo activity · Resets on refresh</span></div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/20 px-4 py-3 text-xs text-muted-foreground"><span>{filtered.length} matching events in {activity.length} loaded · {total} total records</span>{hasMore ? <button type="button" className={buttonClass} onClick={() => void loadMore()} disabled={loadingMore}>{loadingMore ? 'Loading…' : 'Load more'}</button> : <span>All available records loaded · Times shown in Asia/Kolkata</span>}</div>
       </section>
 
-      <p className="flex items-start gap-2 text-xs leading-5 text-muted-foreground"><Clock3 className="mt-0.5 size-3.5 shrink-0" />This first-release Activity Log observes frontend state changes and keeps them in memory. It is not yet a persisted security audit trail; production audit records must be written server-side to the <code className="font-mono">audit_logs</code> table.</p>
+      <p className="flex items-start gap-2 text-xs leading-5 text-muted-foreground"><Clock3 className="mt-0.5 size-3.5 shrink-0" />Activity is loaded from the persisted <code className="font-mono">audit_logs</code> table. Sensitive contact details and free-text notes are excluded from the displayed change details.</p>
     </div>
   )
 }

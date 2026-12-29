@@ -30,7 +30,7 @@ import { formatDate, formatINRFromPaise, getGymToday, type Member, type PaymentM
 import { useMemberships } from '@/pages/memberships/memberships-context'
 import type { GymMembership } from '@/pages/memberships/types'
 import { usePayments } from './payments-context'
-import type { CreatePaymentInput, GymPayment, PendingPaymentOutcome } from './types'
+import type { CreatePaymentInput, GymPayment } from './types'
 import { formatPaymentDateTime, getPaymentMonth, paymentMethodLabels, paymentStatusLabels } from './types'
 
 type StatusFilter = 'all' | PaymentState
@@ -109,7 +109,7 @@ function PaymentDialog({
   memberships: GymMembership[]
   members: Member[]
   onClose: () => void
-  onSave: (input: CreatePaymentInput) => GymPayment
+  onSave: (input: CreatePaymentInput) => Promise<GymPayment>
   onCreated: (payment: GymPayment) => void
 }) {
   const [membershipId, setMembershipId] = useState(memberships[0]?.id ?? '')
@@ -117,22 +117,26 @@ function PaymentDialog({
   const [reference, setReference] = useState('')
   const [notes, setNotes] = useState('')
   const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
   const selectedMembership = memberships.find((item) => item.id === membershipId)
   const selectedMember = members.find((item) => item.id === selectedMembership?.memberId)
   const isOnline = method === 'online_link'
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
     if (!selectedMembership) {
       setError('Select a membership awaiting payment.')
       return
     }
+    setSaving(true)
     try {
-      const payment = onSave({ membershipId, method, reference, notes })
+      const payment = await onSave({ membershipId, method, reference, notes })
       onCreated(payment)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to create the payment record.')
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -181,7 +185,7 @@ function PaymentDialog({
                 <option value="bank_transfer">Bank transfer</option>
                 <option value="cheque">Cheque</option>
                 <option value="other">Other offline method</option>
-                <option value="online_link">Online payment link (demo)</option>
+                <option value="online_link">Online payment request (gateway not configured)</option>
               </select>
               <ChevronDown className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             </div>
@@ -189,14 +193,14 @@ function PaymentDialog({
 
           {isOnline ? (
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
-              <p className="font-semibold">Demonstration payment link</p>
-              <p className="mt-1">This frontend creates a simulated pending link. It does not contact Razorpay or collect money. In production, a trusted backend must create the provider link and verify its signed webhook before marking the membership paid.</p>
+              <p className="font-semibold">Online gateway not configured</p>
+              <p className="mt-1">This creates a persisted pending payment request only. It does not generate a checkout URL or collect money. The membership will remain unpaid until a configured provider confirms payment through a verified webhook.</p>
             </div>
           ) : (
             <div>
               <label htmlFor="payment-reference" className="text-sm font-medium text-foreground">Receipt / transaction reference <span className="text-muted-foreground">(optional)</span></label>
               <input id="payment-reference" className={fieldClass} value={reference} onChange={(event) => setReference(event.target.value)} placeholder="e.g. UPI reference, receipt number" maxLength={120} />
-              <p className="mt-1.5 text-xs text-muted-foreground">Recording an offline payment marks it as succeeded in this prototype.</p>
+              <p className="mt-1.5 text-xs text-muted-foreground">Recording an offline payment immediately records it as succeeded in the database and marks the membership paid.</p>
             </div>
           )}
 
@@ -209,9 +213,9 @@ function PaymentDialog({
 
           <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end">
             <button type="button" onClick={onClose} className={secondaryButton}>Cancel</button>
-            <button type="submit" className={primaryButton} disabled={!memberships.length}>
+            <button type="submit" className={primaryButton} disabled={!memberships.length || saving}>
               {isOnline ? <Link2 className="size-4" /> : <CheckCircle2 className="size-4" />}
-              {isOnline ? 'Create demo payment link' : 'Record successful payment'}
+              {saving ? 'Saving…' : isOnline ? 'Create pending payment request' : 'Record successful payment'}
             </button>
           </div>
         </form>
@@ -417,7 +421,7 @@ function PaymentDetails({
   membership,
   member,
   onBack,
-  onOutcome,
+  onCancelPending,
   onCreateAnother,
   onOpenMember,
 }: {
@@ -425,7 +429,7 @@ function PaymentDetails({
   membership?: GymMembership
   member?: Member
   onBack: () => void
-  onOutcome: (outcome: PendingPaymentOutcome) => void
+  onCancelPending: () => Promise<void>
   onCreateAnother: () => void
   onOpenMember: () => void
 }) {
@@ -460,19 +464,15 @@ function PaymentDetails({
           <div className="flex items-start gap-3">
             <AlertCircle className="mt-0.5 size-5 shrink-0 text-amber-700" />
             <div className="min-w-0 flex-1">
-              <h2 className="font-semibold text-amber-950">Online payment awaiting confirmation</h2>
-              <p className="mt-1 text-sm leading-5 text-amber-900">This is a frontend demonstration link. A production payment must be confirmed by a verified provider webhook; never trust a browser-side success action.</p>
-              {payment.paymentLinkUrl ? <p className="mt-3 break-all rounded-lg border border-amber-200 bg-white/70 p-2 text-xs text-amber-950">Demo URL: {payment.paymentLinkUrl}</p> : <p className="mt-2 text-xs text-amber-900">No live provider URL exists for this seeded demonstration record.</p>}
+              <h2 className="font-semibold text-amber-950">Online payment request pending</h2>
+              <p className="mt-1 text-sm leading-5 text-amber-900">No payment gateway is configured yet, so this record has no checkout URL. The membership remains unpaid. A future gateway integration will confirm success only after verifying the provider's signed webhook.</p>
+              {payment.paymentLinkUrl ? <p className="mt-3 break-all rounded-lg border border-amber-200 bg-white/70 p-2 text-xs text-amber-950">Provider URL: {payment.paymentLinkUrl}</p> : <p className="mt-2 text-xs text-amber-900">Checkout URL unavailable until a payment provider is configured.</p>}
               {payment.linkExpiresAt ? <p className="mt-2 text-xs text-amber-900">Link expiry: {formatPaymentDateTime(payment.linkExpiresAt)}</p> : null}
             </div>
           </div>
           <div className="mt-4 flex flex-wrap gap-2 border-t border-amber-200 pt-4">
-            <button type="button" className={primaryButton} onClick={() => onOutcome('succeeded')}><CheckCircle2 className="size-4" /> Simulate successful confirmation</button>
-            <button type="button" className={secondaryButton} onClick={() => onOutcome('failed')}>Mark failed</button>
-            <button type="button" className={secondaryButton} onClick={() => onOutcome('expired')}>Expire link</button>
-            <button type="button" className={secondaryButton} onClick={() => onOutcome('cancelled')}>Cancel link</button>
+            <button type="button" className={secondaryButton} onClick={() => void onCancelPending()}>Cancel pending request</button>
           </div>
-          <p className="mt-3 text-[11px] leading-4 text-amber-900">Demo controls only. They do not communicate with a payment provider or move real money.</p>
         </div>
       ) : null}
 
@@ -499,7 +499,7 @@ function PaymentDetails({
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             <InfoItem label="Receipt / reference" value={payment.reference ?? 'Not provided'} />
             <InfoItem label="Currency" value={payment.currency} />
-            <InfoItem label="Provider" value={payment.provider ?? 'Offline'} />
+            <InfoItem label="Provider" value={payment.provider ?? (payment.method === 'online_link' ? 'Not configured' : 'Offline')} />
             <InfoItem label="Provider payment ID" value={payment.providerPaymentId ?? '—'} />
             <InfoItem label="Provider link ID" value={payment.providerLinkId ?? '—'} />
             <InfoItem label="Last updated" value={formatPaymentDateTime(payment.updatedAt)} />
@@ -515,7 +515,7 @@ function PaymentDetails({
           <div className="flex items-start gap-3"><span className="mt-0.5 flex size-7 items-center justify-center rounded-full bg-muted text-muted-foreground"><ReceiptText className="size-3.5" /></span><div><p className="text-sm font-medium text-foreground">Payment record created</p><p className="mt-0.5 text-xs text-muted-foreground">{formatPaymentDateTime(payment.createdAt)}</p></div></div>
           {payment.status !== 'pending' ? <div className="flex items-start gap-3"><span className={`mt-0.5 flex size-7 items-center justify-center rounded-full ${payment.status === 'succeeded' ? 'bg-emerald-50 text-emerald-700' : 'bg-muted text-muted-foreground'}`}>{payment.status === 'succeeded' ? <CheckCircle2 className="size-3.5" /> : <CalendarClock className="size-3.5" />}</span><div><p className="text-sm font-medium text-foreground">{paymentStatusLabels[payment.status]}</p><p className="mt-0.5 text-xs text-muted-foreground">{formatPaymentDateTime(payment.paidAt ?? payment.updatedAt)}</p></div></div> : <div className="flex items-start gap-3"><span className="mt-0.5 flex size-7 items-center justify-center rounded-full bg-amber-50 text-amber-700"><Clock3 className="size-3.5" /></span><div><p className="text-sm font-medium text-foreground">Awaiting payment confirmation</p><p className="mt-0.5 text-xs text-muted-foreground">No successful payment confirmation has been recorded.</p></div></div>}
         </div>
-        <p className="mt-4 border-t border-border pt-3 text-[11px] leading-4 text-muted-foreground">This timeline is derived from the local demonstration record. The production payment_events table will provide the authoritative provider-event history.</p>
+        <p className="mt-4 border-t border-border pt-3 text-[11px] leading-4 text-muted-foreground">This timeline is based on the persisted payment record. Provider event history will be added with the payment gateway webhook integration.</p>
       </section>
     </section>
   )
@@ -523,7 +523,7 @@ function PaymentDetails({
 
 export function PaymentsPage() {
   const { pathname, navigate } = useDashboardNavigation()
-  const { payments, createPayment, updatePendingPayment } = usePayments()
+  const { payments, isLoading, loadError, refreshPayments, createPayment, cancelPendingPayment } = usePayments()
   const { memberships } = useMemberships()
   const { members } = useMembers()
   const [isCreating, setIsCreating] = useState(false)
@@ -551,21 +551,26 @@ export function PaymentsPage() {
     setIsCreating(true)
   }
 
-  function handleCreate(input: CreatePaymentInput) {
+  async function handleCreate(input: CreatePaymentInput) {
     return createPayment(input)
   }
 
-  function handleOutcome(outcome: PendingPaymentOutcome) {
+  async function handleCancelPending() {
     if (!selectedPayment) return
-    const confirmMessage = outcome === 'succeeded'
-      ? 'Simulate a verified provider success for this local demo? This is not a real payment.'
-      : `Set this pending demo payment to ${outcome}?`
-    if (!window.confirm(confirmMessage)) return
+    if (!window.confirm('Cancel this pending online payment request?')) return
     try {
-      updatePendingPayment(selectedPayment.id, outcome, outcome === 'failed' ? 'Payment was not completed in the demo.' : '')
+      await cancelPendingPayment(selectedPayment.id, 'Cancelled by gym owner')
     } catch (cause) {
-      window.alert(cause instanceof Error ? cause.message : 'Unable to update payment.')
+      window.alert(cause instanceof Error ? cause.message : 'Unable to cancel payment request.')
     }
+  }
+
+  if (isLoading) {
+    return <section className="mx-auto flex min-h-[60vh] max-w-lg items-center justify-center p-8 text-sm text-muted-foreground">Loading payment records…</section>
+  }
+
+  if (loadError) {
+    return <section className="mx-auto flex min-h-[60vh] max-w-lg flex-col items-center justify-center p-8 text-center"><AlertCircle className="size-8 text-muted-foreground" /><h1 className="mt-4 text-lg font-semibold text-foreground">Unable to load payments</h1><p className="mt-2 text-sm text-muted-foreground">{loadError}</p><button type="button" onClick={() => void refreshPayments().catch(() => undefined)} className={`${primaryButton} mt-5`}><RefreshCw className="size-4" /> Retry</button></section>
   }
 
   if (paymentId) {
@@ -581,7 +586,7 @@ export function PaymentsPage() {
           membership={membership}
           member={member}
           onBack={() => navigate('/payments')}
-          onOutcome={handleOutcome}
+          onCancelPending={handleCancelPending}
           onCreateAnother={() => openCreate(selectedPayment.membershipId)}
           onOpenMember={() => member && navigate(`/members/${member.id}`)}
         />

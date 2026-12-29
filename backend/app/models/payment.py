@@ -13,7 +13,7 @@ from app.models.enums import PaymentMethod, PaymentStatus, pg_enum
 class Payment(Base):
     __tablename__ = "payments"
     __table_args__ = (
-        CheckConstraint("amount_rupees > 0", name="amount_positive"),
+        CheckConstraint("amount_paise > 0", name="amount_positive"),
         CheckConstraint("(status = 'succeeded') = (paid_at IS NOT NULL)", name="paid_at_matches_status"),
         CheckConstraint("method = 'online_link' OR status IN ('succeeded', 'cancelled')", name="offline_payment_status"),
         Index("payments_one_success_key", "membership_id", unique=True, postgresql_where=text("status = 'succeeded'")),
@@ -25,9 +25,8 @@ class Payment(Base):
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
     membership_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("memberships.id"), nullable=False)
-    # DBML currently says `amount_rupees`, while the project invariant says all money is in paise.
-    # Reconcile with db/schema.sql before generating the first migration.
-    amount_rupees: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # Amount values are integer paise, matching the applied initial migration.
+    amount_paise: Mapped[int] = mapped_column(BigInteger, nullable=False)
     currency: Mapped[str] = mapped_column(CHAR(3), nullable=False, server_default=text("'INR'"))
     method: Mapped[PaymentMethod] = mapped_column(pg_enum(PaymentMethod, "payment_method"), nullable=False)
     status: Mapped[PaymentStatus] = mapped_column(pg_enum(PaymentStatus, "payment_status"), nullable=False)

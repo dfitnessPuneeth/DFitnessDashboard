@@ -35,7 +35,7 @@ function formatTimestamp(value: string | null) {
 }
 
 export function RemindersPage() {
-  const { reminders, rescheduleReminder, simulateSend, simulateDelivery, queueReminder, skipReminder } = useReminders()
+  const { reminders, isLoading, loadError, refreshReminders, rescheduleReminder, queueReminder, skipReminder } = useReminders()
   const { memberships } = useMemberships()
   const { members } = useMembers()
   const [query, setQuery] = useState('')
@@ -44,6 +44,7 @@ export function RemindersPage() {
   const [draftDate, setDraftDate] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [busyId, setBusyId] = useState<string | null>(null)
 
   const memberById = useMemo(() => new Map(members.map((member) => [member.id, member] as const)), [members])
   const membershipById = useMemo(() => new Map(memberships.map((membership) => [membership.id, membership] as const)), [memberships])
@@ -64,14 +65,17 @@ export function RemindersPage() {
   const deliveredCount = reminders.filter((item) => item.status === 'delivered' || item.status === 'read').length
   const failedCount = reminders.filter((item) => item.status === 'failed').length
 
-  function runAction(action: () => void, successMessage: string) {
+  async function runAction(action: () => Promise<void>, successMessage: string, reminderId?: string) {
     setError('')
     setNotice('')
+    setBusyId(reminderId ?? null)
     try {
-      action()
+      await action()
       setNotice(successMessage)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'The reminder action could not be completed.')
+    } finally {
+      setBusyId(null)
     }
   }
 
@@ -81,36 +85,40 @@ export function RemindersPage() {
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Communications</p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-foreground">WhatsApp reminders</h1>
-          <p className="mt-1 max-w-2xl text-sm text-muted-foreground">Manage membership-expiry reminders, monitor demo delivery states, and respect each member’s WhatsApp opt-in.</p>
+          <p className="mt-1 max-w-2xl text-sm text-muted-foreground">Manage persisted membership-expiry reminders and monitor provider-confirmed delivery states.</p>
         </div>
-        <div className="inline-flex items-center gap-2 self-start rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 sm:self-auto"><MessageCircle className="size-4" /> Demo mode · No messages are sent</div>
+        <div className="inline-flex items-center gap-2 self-start rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 sm:self-auto"><MessageCircle className="size-4" /> Provider not connected</div>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Metric icon={CalendarClock} label="Queued" value={queuedCount} detail="Waiting for owner action" />
-        <Metric icon={Send} label="Sent" value={sentCount} detail="Simulated provider acceptance" />
-        <Metric icon={CheckCheck} label="Delivered / read" value={deliveredCount} detail="Simulated delivery receipts" />
+        <Metric icon={CalendarClock} label="Queued" value={queuedCount} detail="Persisted and waiting" />
+        <Metric icon={Send} label="Sent" value={sentCount} detail="Provider accepted" />
+        <Metric icon={CheckCheck} label="Delivered / read" value={deliveredCount} detail="Provider-confirmed receipts" />
         <Metric icon={AlertTriangle} label="Failed" value={failedCount} detail="Needs review or retry" />
       </div>
 
       <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-4 text-sm text-sky-900">
-        <div className="flex items-start gap-3"><MessageCircle className="mt-0.5 size-4 shrink-0" /><div><p className="font-semibold">WhatsApp provider is not connected</p><p className="mt-1 leading-6 text-sky-800">The buttons below only simulate provider responses in browser memory. Real delivery requires a server-side WhatsApp provider integration, approved template, scheduling job, and verified member opt-in. The default demo schedule is two days before membership expiry.</p></div></div>
+        <div className="flex items-start gap-3"><MessageCircle className="mt-0.5 size-4 shrink-0" /><div><p className="font-semibold">WhatsApp sending is not configured</p><p className="mt-1 leading-6 text-sky-800">Reminder records are now stored in PostgreSQL and scheduled using your saved reminder timing. Sending is intentionally unavailable until a WhatsApp provider, approved template and server-side scheduler are configured. Sent, delivered and read states must come from provider responses, not manual browser actions.</p></div></div>
       </div>
 
+      {loadError ? <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"><span>{loadError}</span><button type="button" className={secondaryButton} onClick={() => void refreshReminders()}>Retry loading</button></div> : null}
       {error ? <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</div> : null}
       {notice ? <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{notice}</div> : null}
 
       <section className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
         <div className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div><h2 className="font-semibold text-foreground">Expiry reminder queue</h2><p className="mt-0.5 text-xs text-muted-foreground">One reminder record per membership</p></div>
+          <div><h2 className="font-semibold text-foreground">Expiry reminder queue</h2><p className="mt-0.5 text-xs text-muted-foreground">One persisted reminder record per membership</p></div>
           <div className="flex flex-col gap-2 sm:flex-row">
             <div className="relative min-w-0 sm:w-64"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><input className={`${inputClass} pl-9`} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search member, phone or plan" /></div>
             <select className={inputClass} value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as 'all' | ReminderStatus)} aria-label="Filter reminders by status"><option value="all">All statuses</option>{Object.entries(reminderStatusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
+            <button type="button" className={secondaryButton} disabled={isLoading} onClick={() => void runAction(refreshReminders, 'Reminder queue refreshed.') }><RefreshCw className="size-3.5" />Refresh</button>
           </div>
         </div>
 
-        {filtered.length === 0 ? (
-          <div className="px-6 py-14 text-center"><div className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-muted text-muted-foreground"><CalendarClock className="size-5" /></div><h3 className="mt-3 font-semibold text-foreground">No reminders found</h3><p className="mt-1 text-sm text-muted-foreground">Paid memberships with an upcoming or current expiry appear here when a reminder record is created.</p></div>
+        {isLoading ? (
+          <div className="px-6 py-14 text-center text-sm text-muted-foreground">Loading reminders from PostgreSQL…</div>
+        ) : filtered.length === 0 ? (
+          <div className="px-6 py-14 text-center"><div className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-muted text-muted-foreground"><CalendarClock className="size-5" /></div><h3 className="mt-3 font-semibold text-foreground">No reminders found</h3><p className="mt-1 text-sm text-muted-foreground">Paid memberships with an upcoming or current expiry appear here when a reminder record exists.</p></div>
         ) : (
           <div className="divide-y divide-border">
             {filtered.map(({ reminder, membership, member }) => (
@@ -119,13 +127,12 @@ export function RemindersPage() {
                   {reminder.failureReason ? <p className="mt-2 text-xs text-rose-600">Failure: {reminder.failureReason}</p> : null}
                   {reminder.skipReason ? <p className="mt-2 text-xs text-muted-foreground">Skipped: {reminder.skipReason}</p> : null}
                 </div>
-                <div><p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Reminder date</p>{editingId === reminder.id ? <div className="mt-1 flex flex-wrap gap-1.5"><input aria-label="Reminder date" type="date" className="h-8 min-w-0 rounded-md border border-input bg-background px-2 text-xs" value={draftDate} onChange={(event) => setDraftDate(event.target.value)} /><button className={primaryButton} onClick={() => runAction(() => { rescheduleReminder(reminder.id, draftDate); setEditingId(null) }, 'Reminder date updated.')}>Save</button></div> : <p className="mt-1 text-sm font-medium text-foreground">{formatDate(reminder.reminderDate)}</p>}</div>
+                <div><p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Reminder date</p>{editingId === reminder.id ? <div className="mt-1 flex flex-wrap gap-1.5"><input aria-label="Reminder date" type="date" className="h-8 min-w-0 rounded-md border border-input bg-background px-2 text-xs" value={draftDate} onChange={(event) => setDraftDate(event.target.value)} /><button type="button" className={primaryButton} disabled={busyId === reminder.id} onClick={() => void runAction(async () => { await rescheduleReminder(reminder.id, draftDate); setEditingId(null) }, 'Reminder date updated.', reminder.id)}>Save</button></div> : <p className="mt-1 text-sm font-medium text-foreground">{formatDate(reminder.reminderDate)}</p>}</div>
                 <div><p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Status / attempts</p><div className="mt-1 flex flex-wrap items-center gap-2"><StatusBadge status={reminder.status} /><span className="text-xs text-muted-foreground">{reminder.attempts} attempts</span></div><p className="mt-1 text-[11px] text-muted-foreground">Last attempt: {formatTimestamp(reminder.lastAttemptAt)}</p></div>
                 <div className="flex flex-wrap gap-2 xl:justify-end">
-                  {reminder.status === 'queued' ? <><button className={primaryButton} onClick={() => runAction(() => simulateSend(reminder.id), 'Demo send accepted. No WhatsApp message was actually sent.')}><Send className="size-3.5" />Simulate send</button><button className={secondaryButton} onClick={() => runAction(() => skipReminder(reminder.id, 'Skipped by gym owner.'), 'Reminder skipped.')}><SkipForward className="size-3.5" />Skip</button><button className={secondaryButton} onClick={() => { setEditingId(reminder.id); setDraftDate(reminder.reminderDate) }}>Reschedule</button></> : null}
-                  {reminder.status === 'sent' ? <><button className={primaryButton} onClick={() => runAction(() => simulateDelivery(reminder.id, 'delivered'), 'Demo delivery receipt recorded.')}><CheckCheck className="size-3.5" />Mark delivered</button><button className={secondaryButton} onClick={() => runAction(() => simulateDelivery(reminder.id, 'failed'), 'Demo delivery failure recorded.')}><AlertTriangle className="size-3.5" />Simulate failure</button></> : null}
-                  {reminder.status === 'failed' || reminder.status === 'skipped' ? <button className={secondaryButton} onClick={() => runAction(() => queueReminder(reminder.id), 'Reminder returned to the queue.')}><RefreshCw className="size-3.5" />Queue again</button> : null}
-                  {reminder.status === 'delivered' ? <button className={secondaryButton} onClick={() => runAction(() => simulateDelivery(reminder.id, 'read'), 'Demo read receipt recorded.')}>Mark read</button> : null}
+                  {reminder.status === 'queued' ? <><button type="button" className={secondaryButton} disabled={busyId === reminder.id} onClick={() => void runAction(() => skipReminder(reminder.id, 'Skipped by gym owner.'), 'Reminder skipped.', reminder.id)}><SkipForward className="size-3.5" />Skip</button><button type="button" className={secondaryButton} onClick={() => { setEditingId(reminder.id); setDraftDate(reminder.reminderDate) }}>Reschedule</button></> : null}
+                  {reminder.status === 'failed' || reminder.status === 'skipped' ? <button type="button" className={secondaryButton} disabled={busyId === reminder.id} onClick={() => void runAction(() => queueReminder(reminder.id), 'Reminder returned to the queue.', reminder.id)}><RefreshCw className="size-3.5" />Queue again</button> : null}
+                  {reminder.status === 'sent' ? <span className="self-center text-xs text-muted-foreground">Awaiting provider delivery update</span> : null}
                 </div>
               </div>
             ))}
@@ -134,7 +141,7 @@ export function RemindersPage() {
         <div className="flex flex-col gap-2 border-t border-border bg-muted/20 px-4 py-3 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between"><span className="inline-flex items-center gap-1.5"><Users className="size-3.5" /> {filtered.length} of {reminders.length} reminder records</span><span>One expiry reminder per membership · Times use Asia/Kolkata</span></div>
       </section>
 
-      <div className="flex items-start gap-2 text-xs leading-5 text-muted-foreground"><Clock3 className="mt-0.5 size-3.5 shrink-0" /><p>Reminder records are held in frontend memory and reset on refresh. Delivery states are demonstrations only; they are not provider-confirmed WhatsApp events.</p></div>
+      <div className="flex items-start gap-2 text-xs leading-5 text-muted-foreground"><Clock3 className="mt-0.5 size-3.5 shrink-0" /><p>Reminder records and owner actions are persisted in PostgreSQL. A scheduler and provider webhooks are still required for message sending and delivery updates.</p></div>
     </div>
   )
 }

@@ -1,4 +1,5 @@
 import { Bell, ChevronRight, Search } from 'lucide-react'
+import { GymOwnerSignOutButton } from '@/auth/gym-auth'
 import { Button } from '@/components/ui/button'
 import { SidebarTrigger } from '@/components/ui/sidebar'
 import { getPageTitle } from '../../gym-data'
@@ -33,6 +34,7 @@ export function DashboardTopbar() {
 
       <div className="flex shrink-0 items-center gap-2">
         <span className="hidden text-xs text-muted-foreground lg:inline">{today}</span>
+        <GymOwnerSignOutButton />
         <Button
           type="button"
           variant="outline"

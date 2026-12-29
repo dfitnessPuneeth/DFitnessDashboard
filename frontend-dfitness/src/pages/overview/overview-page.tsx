@@ -1,13 +1,16 @@
+import { useCallback, useEffect, useState } from 'react'
 import {
   Activity,
   ArrowRight,
   CalendarClock,
+  CreditCard,
+  IdCard,
   IndianRupee,
+  RefreshCw,
   UserRoundPlus,
   Users,
   Wallet,
-  CreditCard,
-  IdCard,
+  type LucideIcon,
 } from 'lucide-react'
 import {
   Area,
@@ -20,66 +23,7 @@ import {
 } from 'recharts'
 import { Button } from '@/components/ui/button'
 import { useDashboardNavigation } from '@/components/watermelon/capitalio-dashboard/components/capitalio/navigation'
-
-const revenueData = [
-  { month: 'Jul', revenue: 158000 },
-  { month: 'Aug', revenue: 176000 },
-  { month: 'Sep', revenue: 169000 },
-  { month: 'Oct', revenue: 205000 },
-  { month: 'Nov', revenue: 221000 },
-  { month: 'Dec', revenue: 248500 },
-]
-
-const upcomingExpiries = [
-  { name: 'Arjun Rao', plan: 'Quarterly', expiry: '08 Dec 2026', initials: 'AR' },
-  { name: 'Nisha Patel', plan: 'Monthly', expiry: '09 Dec 2026', initials: 'NP' },
-  { name: 'Vikram Shah', plan: 'Annual', expiry: '11 Dec 2026', initials: 'VS' },
-  { name: 'Sneha Iyer', plan: 'Quarterly', expiry: '12 Dec 2026', initials: 'SI' },
-]
-
-const recentMembers = [
-  { name: 'Aditi Rao', goal: 'Fitness', joined: '05 Dec 2026', initials: 'AR' },
-  { name: 'Karan Mehta', goal: 'Weight gain', joined: '04 Dec 2026', initials: 'KM' },
-  { name: 'Priya Nair', goal: 'Weight loss', joined: '03 Dec 2026', initials: 'PN' },
-  { name: 'Rahul Menon', goal: 'Bodybuilding', joined: '02 Dec 2026', initials: 'RM' },
-]
-
-const metrics = [
-  {
-    label: 'Total members',
-    value: '1,248',
-    note: 'Non-archived member profiles',
-    icon: Users,
-    iconClass: 'bg-[#edf5e2] text-[#648d35]',
-  },
-  {
-    label: 'Active memberships',
-    value: '864',
-    note: 'Paid and within membership dates',
-    icon: IdCard,
-    iconClass: 'bg-[#e9f1fa] text-[#5279a8]',
-  },
-  {
-    label: 'Monthly collections',
-    value: '₹2,48,500',
-    note: 'Successful payments this month',
-    icon: Wallet,
-    iconClass: 'bg-[#e8f4ed] text-[#438866]',
-  },
-  {
-    label: 'Expiring in 7 days',
-    value: '18',
-    note: 'Paid memberships nearing expiry',
-    icon: CalendarClock,
-    iconClass: 'bg-[#fbf1e3] text-[#b17b34]',
-  },
-]
-
-const membershipHealth = [
-  { label: 'Active', count: '864', percent: 69, className: 'bg-[#8fbd4b]' },
-  { label: 'Pending payment', count: '42', percent: 16, className: 'bg-[#e2a34f]' },
-  { label: 'Expiring soon', count: '18', percent: 7, className: 'bg-[#6388ba]' },
-]
+import { fetchOverview, type OverviewData } from './overview-api'
 
 function formatINR(value: number) {
   return new Intl.NumberFormat('en-IN', {
@@ -89,7 +33,59 @@ function formatINR(value: number) {
   }).format(value)
 }
 
-function MetricCard({ metric }: { metric: (typeof metrics)[number] }) {
+function formatINRFromPaise(value: number) {
+  return formatINR(value / 100)
+}
+
+function formatDate(value: string) {
+  return new Intl.DateTimeFormat('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  }).format(new Date(`${value}T12:00:00+05:30`))
+}
+
+function formatDateTime(value: string) {
+  return new Intl.DateTimeFormat('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  }).format(new Date(value))
+}
+
+function getInitials(name: string) {
+  const words = name.trim().split(/\s+/).filter(Boolean)
+  if (words.length === 0) return '?'
+  return words.length === 1
+    ? words[0].slice(0, 2).toUpperCase()
+    : `${words[0][0]}${words[words.length - 1][0]}`.toUpperCase()
+}
+
+const goalLabels: Record<string, string> = {
+  weight_loss: 'Weight loss',
+  weight_gain: 'Weight gain',
+  fitness: 'Fitness',
+  bodybuilding: 'Bodybuilding',
+  aerobics: 'Aerobics',
+  health: 'General health',
+}
+
+function getGoalText(goals: string[]) {
+  if (goals.length === 0) return 'Goal not set'
+  return goals.map((goal) => goalLabels[goal] ?? goal.replaceAll('_', ' ')).join(', ')
+}
+
+function MetricCard({ metric }: {
+  metric: {
+    label: string
+    value: string
+    note: string
+    icon: LucideIcon
+    iconClass: string
+  }
+}) {
   const Icon = metric.icon
 
   return (
@@ -130,8 +126,34 @@ function PanelHeading({
   )
 }
 
+function EmptyMessage({ children }: { children: React.ReactNode }) {
+  return <p className="py-6 text-center text-xs text-muted-foreground">{children}</p>
+}
+
 export function OverviewPage() {
   const { navigate } = useDashboardNavigation()
+  const [overview, setOverview] = useState<OverviewData | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+
+  const loadOverview = useCallback(async () => {
+    setLoading(true)
+    setLoadError(null)
+    try {
+      const result = await fetchOverview()
+      setOverview(result)
+    } catch (cause) {
+      setLoadError(cause instanceof Error ? cause.message : 'Unable to load the gym overview.')
+      setOverview(null)
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadOverview()
+  }, [loadOverview])
+
   const formattedDate = new Intl.DateTimeFormat('en-IN', {
     weekday: 'long',
     day: 'numeric',
@@ -139,6 +161,52 @@ export function OverviewPage() {
     year: 'numeric',
     timeZone: 'Asia/Kolkata',
   }).format(new Date())
+
+  const metrics = [
+    {
+      label: 'Total members',
+      value: overview ? overview.totalMembers.toLocaleString('en-IN') : '—',
+      note: 'Non-archived member profiles',
+      icon: Users,
+      iconClass: 'bg-[#edf5e2] text-[#648d35]',
+    },
+    {
+      label: 'Active memberships',
+      value: overview ? overview.activeMemberships.toLocaleString('en-IN') : '—',
+      note: 'Paid and within membership dates',
+      icon: IdCard,
+      iconClass: 'bg-[#e9f1fa] text-[#5279a8]',
+    },
+    {
+      label: 'Monthly collections',
+      value: overview ? formatINRFromPaise(overview.monthlyCollectionsPaise) : '—',
+      note: 'Successful payments this month',
+      icon: Wallet,
+      iconClass: 'bg-[#e8f4ed] text-[#438866]',
+    },
+    {
+      label: 'Expiring in 7 days',
+      value: overview ? overview.expiringIn7Days.toLocaleString('en-IN') : '—',
+      note: 'Paid memberships nearing expiry',
+      icon: CalendarClock,
+      iconClass: 'bg-[#fbf1e3] text-[#b17b34]',
+    },
+  ]
+
+  const revenueData = (overview?.revenueBuckets ?? []).map((bucket) => ({
+    month: bucket.label,
+    revenue: bucket.revenuePaise / 100,
+  }))
+  const health = overview?.membershipHealth
+  const totalMemberships = health?.total ?? 0
+  const healthRows = [
+    { label: 'Active', count: health?.active ?? 0, className: 'bg-[#8fbd4b]' },
+    { label: 'Pending payment', count: health?.pendingPayment ?? 0, className: 'bg-[#e2a34f]' },
+    { label: 'Other statuses', count: health?.other ?? 0, className: 'bg-[#6388ba]' },
+  ].map((item) => ({
+    ...item,
+    percent: totalMemberships > 0 ? (item.count / totalMemberships) * 100 : 0,
+  }))
 
   return (
     <section className="mx-auto flex w-full max-w-[1600px] flex-col gap-6 p-4 pb-10 md:p-7 xl:p-8">
@@ -148,7 +216,9 @@ export function OverviewPage() {
             <span className="rounded-full border border-[#dce9cb] bg-[#f0f7e7] px-2.5 py-1 text-[10px] font-semibold tracking-[0.13em] text-[#658b38]">
               GYM OVERVIEW
             </span>
-            <span className="text-xs text-muted-foreground">Preview data</span>
+            <span className="text-xs text-muted-foreground">
+              {loading ? 'Loading database data…' : loadError ? 'Data unavailable' : 'Live database data'}
+            </span>
           </div>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground md:text-[28px]">
             Welcome back, Owner
@@ -159,6 +229,10 @@ export function OverviewPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="mr-1 hidden text-xs text-muted-foreground xl:inline">{formattedDate}</span>
+          <Button variant="outline" size="sm" onClick={() => void loadOverview()} disabled={loading}>
+            <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </Button>
           <Button variant="outline" size="sm" onClick={() => navigate('/members/new')}>
             <UserRoundPlus className="size-4" />
             Add member
@@ -169,6 +243,18 @@ export function OverviewPage() {
           </Button>
         </div>
       </div>
+
+      {loadError ? (
+        <div role="alert" className="flex flex-col gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="font-semibold">Unable to load live overview data</p>
+            <p className="mt-1 text-xs">{loadError}</p>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => void loadOverview()} disabled={loading}>
+            Try again
+          </Button>
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 2xl:grid-cols-4">
         {metrics.map((metric) => <MetricCard key={metric.label} metric={metric} />)}
@@ -202,37 +288,40 @@ export function OverviewPage() {
               </AreaChart>
             </ResponsiveContainer>
           </div>
+          {!loading && !loadError && revenueData.every((item) => item.revenue === 0) ? (
+            <p className="text-center text-xs text-muted-foreground">No successful payment collections in these six calendar months.</p>
+          ) : null}
         </article>
 
         <article className="rounded-2xl border border-border bg-card p-5 shadow-[0_1px_2px_rgb(24_34_25/3%)] md:p-6">
-          <PanelHeading title="Membership health" subtitle="A quick operational snapshot" />
+          <PanelHeading title="Membership health" subtitle="Current membership status snapshot" />
           <div className="mt-6 flex items-center gap-3">
             <div className="flex size-12 items-center justify-center rounded-xl bg-[#edf5e2] text-[#648d35]">
               <Activity className="size-5" />
             </div>
             <div>
-              <p className="text-2xl font-semibold tracking-tight">864</p>
+              <p className="text-2xl font-semibold tracking-tight">{overview ? overview.activeMemberships.toLocaleString('en-IN') : '—'}</p>
               <p className="text-xs text-muted-foreground">Active memberships</p>
             </div>
           </div>
           <div className="mt-6 flex h-2.5 overflow-hidden rounded-full bg-secondary">
-            <div className="bg-[#8fbd4b]" style={{ width: '69%' }} />
-            <div className="bg-[#e2a34f]" style={{ width: '16%' }} />
-            <div className="bg-[#6388ba]" style={{ width: '7%' }} />
+            {healthRows.map((item) => (
+              <div key={item.label} className={item.className} style={{ width: `${item.percent}%` }} />
+            ))}
           </div>
           <div className="mt-5 space-y-4">
-            {membershipHealth.map((item) => (
+            {healthRows.map((item) => (
               <div key={item.label} className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <span className={`size-2.5 rounded-full ${item.className}`} />
                   <span className="text-sm text-muted-foreground">{item.label}</span>
                 </div>
-                <span className="text-sm font-semibold text-foreground">{item.count}</span>
+                <span className="text-sm font-semibold text-foreground">{overview ? item.count.toLocaleString('en-IN') : '—'}</span>
               </div>
             ))}
           </div>
           <p className="mt-5 border-t border-border pt-4 text-xs leading-relaxed text-muted-foreground">
-            Status counts are illustrative. Active status is determined from payment status and membership dates.
+            Other statuses include upcoming, expired and cancelled memberships. Expiring memberships are included in the active count.
           </p>
         </article>
       </div>
@@ -249,28 +338,32 @@ export function OverviewPage() {
             }
           />
           <div className="mt-4 divide-y divide-border">
-            {upcomingExpiries.map((member) => (
-              <div key={member.name} className="flex items-center gap-3 py-3 first:pt-1 last:pb-0">
+            {overview?.upcomingExpiries.map((member) => (
+              <div key={member.id} className="flex items-center gap-3 py-3 first:pt-1 last:pb-0">
                 <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#eff4e9] text-xs font-semibold text-[#5d7c3d]">
-                  {member.initials}
+                  {getInitials(member.memberName)}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-foreground">{member.name}</p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">{member.plan} plan</p>
+                  <p className="truncate text-sm font-medium text-foreground">{member.memberName}</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">{member.planName} plan</p>
                 </div>
                 <div className="shrink-0 text-right">
-                  <p className="text-xs font-semibold text-foreground">{member.expiry}</p>
-                  <p className="mt-0.5 text-[11px] text-[#a47737]">Expiring soon</p>
+                  <p className="text-xs font-semibold text-foreground">{formatDate(member.endDate)}</p>
+                  <p className="mt-0.5 text-[11px] text-[#a47737]">{member.daysRemaining === 0 ? 'Expires today' : `${member.daysRemaining} days left`}</p>
                 </div>
               </div>
             ))}
+            {!loading && !loadError && overview?.upcomingExpiries.length === 0 ? (
+              <EmptyMessage>No paid memberships are due to expire in the next 7 days.</EmptyMessage>
+            ) : null}
+            {loading ? <EmptyMessage>Loading upcoming expirations…</EmptyMessage> : null}
           </div>
         </article>
 
         <article className="min-w-0 rounded-2xl border border-border bg-card p-5 shadow-[0_1px_2px_rgb(24_34_25/3%)] md:p-6">
           <PanelHeading
             title="Recently joined members"
-            subtitle="Latest member registrations"
+            subtitle="Latest active member registrations"
             action={
               <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => navigate('/members')}>
                 View all <ArrowRight className="ml-1 size-3.5" />
@@ -278,18 +371,22 @@ export function OverviewPage() {
             }
           />
           <div className="mt-4 divide-y divide-border">
-            {recentMembers.map((member) => (
-              <div key={member.name} className="flex items-center gap-3 py-3 first:pt-1 last:pb-0">
+            {overview?.recentMembers.map((member) => (
+              <div key={member.id} className="flex items-center gap-3 py-3 first:pt-1 last:pb-0">
                 <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#edf1f8] text-xs font-semibold text-[#58749b]">
-                  {member.initials}
+                  {getInitials(member.fullName)}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-foreground">{member.name}</p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">{member.goal}</p>
+                  <p className="truncate text-sm font-medium text-foreground">{member.fullName}</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">{getGoalText(member.goals)}</p>
                 </div>
-                <p className="shrink-0 text-xs text-muted-foreground">{member.joined}</p>
+                <p className="shrink-0 text-xs text-muted-foreground">{formatDateTime(member.createdAt)}</p>
               </div>
             ))}
+            {!loading && !loadError && overview?.recentMembers.length === 0 ? (
+              <EmptyMessage>No members have been registered yet.</EmptyMessage>
+            ) : null}
+            {loading ? <EmptyMessage>Loading recent members…</EmptyMessage> : null}
           </div>
         </article>
       </div>

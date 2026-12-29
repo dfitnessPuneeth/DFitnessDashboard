@@ -73,17 +73,19 @@ function PlanFormDialog({
   plan?: GymPlan
   plans: GymPlan[]
   onClose: () => void
-  onSave: (input: GymPlanInput) => void
+  onSave: (input: GymPlanInput) => Promise<void> | void
 }) {
   const [values, setValues] = useState<PlanFormValues>(() => toFormValues(plan))
   const [errors, setErrors] = useState<Record<string, string>>({})
+  const [isSaving, setIsSaving] = useState(false)
+  const [serverError, setServerError] = useState('')
 
   function update<K extends keyof PlanFormValues>(key: K, value: PlanFormValues[K]) {
     setValues((current) => ({ ...current, [key]: value }))
     setErrors((current) => ({ ...current, [key]: '' }))
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const nextErrors: Record<string, string> = {}
     const name = values.name.trim()
@@ -108,14 +110,22 @@ function PlanFormDialog({
     setErrors(nextErrors)
     if (Object.values(nextErrors).some(Boolean)) return
 
-    onSave({
-      name,
-      description: values.description.trim() || null,
-      durationValue,
-      durationUnit: values.durationUnit,
-      pricePaise,
-      isActive: values.isActive,
-    })
+    setIsSaving(true)
+    setServerError('')
+    try {
+      await onSave({
+        name,
+        description: values.description.trim() || null,
+        durationValue,
+        durationUnit: values.durationUnit,
+        pricePaise,
+        isActive: values.isActive,
+      })
+    } catch (cause) {
+      setServerError(cause instanceof Error ? cause.message : 'Unable to save this plan.')
+    } finally {
+      setIsSaving(false)
+    }
   }
 
   return (
@@ -194,9 +204,10 @@ function PlanFormDialog({
             </span>
           </label>
 
+          {serverError ? <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{serverError}</div> : null}
           <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end">
-            <button type="button" onClick={onClose} className={secondaryButtonClass}>Cancel</button>
-            <button type="submit" className={primaryButtonClass}>{plan ? 'Save changes' : 'Create plan'}</button>
+            <button type="button" onClick={onClose} className={secondaryButtonClass} disabled={isSaving}>Cancel</button>
+            <button type="submit" className={primaryButtonClass} disabled={isSaving}>{isSaving ? 'Saving...' : plan ? 'Save changes' : 'Create plan'}</button>
           </div>
         </form>
       </section>
@@ -288,12 +299,13 @@ function PlanCard({
 }
 
 export function PlansPage() {
-  const { plans, createPlan, updatePlan, setPlanActive } = usePlans()
+  const { plans, createPlan, updatePlan, setPlanActive, isLoading, loadError, refreshPlans } = usePlans()
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [sortBy, setSortBy] = useState<SortOption>('newest')
   const [editingPlan, setEditingPlan] = useState<GymPlan | null>(null)
   const [isCreating, setIsCreating] = useState(false)
+  const [toggleError, setToggleError] = useState('')
 
   const activePlans = plans.filter((plan) => plan.isActive)
   const inactivePlans = plans.filter((plan) => !plan.isActive)
@@ -314,13 +326,22 @@ export function PlansPage() {
     })
   }, [plans, search, statusFilter, sortBy])
 
-  function handleSave(input: GymPlanInput) {
+  async function handleSave(input: GymPlanInput) {
     if (editingPlan) {
-      updatePlan(editingPlan.id, input)
+      await updatePlan(editingPlan.id, input)
       setEditingPlan(null)
     } else {
-      createPlan(input)
+      await createPlan(input)
       setIsCreating(false)
+    }
+  }
+
+  async function handleToggleActive(plan: GymPlan) {
+    setToggleError('')
+    try {
+      await setPlanActive(plan.id, !plan.isActive)
+    } catch (cause) {
+      setToggleError(cause instanceof Error ? cause.message : 'Unable to update plan status.')
     }
   }
 
@@ -342,6 +363,14 @@ export function PlansPage() {
           <Plus className="size-4" /> Create plan
         </button>
       </div>
+
+      {loadError ? (
+        <div role="alert" className="flex flex-col gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700 sm:flex-row sm:items-center sm:justify-between">
+          <span>Unable to load plans: {loadError}</span>
+          <button type="button" className="font-semibold underline" onClick={() => void refreshPlans().catch(() => undefined)}>Retry</button>
+        </div>
+      ) : null}
+      {toggleError ? <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{toggleError}</div> : null}
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <SummaryCard label="Total plans" value={String(plans.length)} icon={ClipboardList} detail="All packages in your catalog" />
@@ -387,14 +416,18 @@ export function PlansPage() {
           )}
         </div>
 
-        {filteredPlans.length ? (
+        {isLoading ? (
+          <div className="flex min-h-64 items-center justify-center text-sm text-muted-foreground">Loading plans from GymDashboard API...</div>
+        ) : loadError ? (
+          <div className="flex min-h-64 items-center justify-center text-center text-sm text-muted-foreground">Plans could not be loaded. Check the API connection and retry.</div>
+        ) : filteredPlans.length ? (
           <div className="mt-4 grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
             {filteredPlans.map((plan) => (
               <PlanCard
                 key={plan.id}
                 plan={plan}
                 onEdit={() => setEditingPlan(plan)}
-                onToggleActive={() => setPlanActive(plan.id, !plan.isActive)}
+                onToggleActive={() => void handleToggleActive(plan)}
               />
             ))}
           </div>
@@ -425,4 +458,5 @@ export function PlansPage() {
     </section>
   )
 }
+
 

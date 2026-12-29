@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
@@ -9,13 +10,16 @@ import {
 import { useMembers } from '@/pages/members/members-context'
 import type { MemberPayment } from '@/pages/members/types'
 import { useMemberships } from '@/pages/memberships/memberships-context'
-import { initialPayments } from './mock-data'
-import type { CreatePaymentInput, GymPayment, PendingPaymentOutcome } from './types'
+import { fetchAllPayments, postCancelPendingPayment, postPayment } from './payments-api'
+import type { CreatePaymentInput, GymPayment } from './types'
 
 type PaymentsContextValue = {
   payments: GymPayment[]
-  createPayment: (input: CreatePaymentInput) => GymPayment
-  updatePendingPayment: (id: string, outcome: PendingPaymentOutcome, failureReason?: string) => void
+  isLoading: boolean
+  loadError: string | null
+  refreshPayments: () => Promise<void>
+  createPayment: (input: CreatePaymentInput) => Promise<GymPayment>
+  cancelPendingPayment: (id: string, reason?: string) => Promise<GymPayment>
 }
 
 const PaymentsContext = createContext<PaymentsContextValue | null>(null)
@@ -31,110 +35,108 @@ function toMemberPayment(payment: GymPayment): MemberPayment {
   }
 }
 
+function samePayments(left: MemberPayment[], right: MemberPayment[]): boolean {
+  if (left.length !== right.length) return false
+  return left.every((item, index) => {
+    const other = right[index]
+    return item.id === other.id &&
+      item.amountPaise === other.amountPaise &&
+      item.method === other.method &&
+      item.status === other.status &&
+      item.paidAt === other.paidAt &&
+      item.reference === other.reference
+  })
+}
+
 export function PaymentsProvider({ children }: { children: ReactNode }) {
-  const [payments, setPayments] = useState<GymPayment[]>(initialPayments)
-  const { members, setMembers } = useMembers()
-  const { memberships, markMembershipPaid } = useMemberships()
+  const [payments, setPayments] = useState<GymPayment[]>([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const { setMembers, isLoading: membersAreLoading } = useMembers()
+  const {
+    memberships,
+    isLoading: membershipsAreLoading,
+    refreshMemberships,
+  } = useMemberships()
 
-  const syncMemberPayment = useCallback((payment: GymPayment) => {
-    const membership = memberships.find((item) => item.id === payment.membershipId)
-    if (!membership) return
+  const refreshPayments = useCallback(async () => {
+    setIsLoading(true)
+    setLoadError(null)
+    try {
+      const result = await fetchAllPayments()
+      setPayments(result)
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Unable to load payments.'
+      setLoadError(message)
+      throw cause
+    } finally {
+      setIsLoading(false)
+    }
+  }, [])
 
-    const memberPayment = toMemberPayment(payment)
-    setMembers((current) => current.map((member) => {
-      if (member.id !== membership.memberId) return member
-      const hasPayment = member.payments.some((item) => item.id === payment.id)
-      const nextPayments = hasPayment
-        ? member.payments.map((item) => item.id === payment.id ? memberPayment : item)
-        : [...member.payments, memberPayment]
+  useEffect(() => {
+    void refreshPayments().catch(() => undefined)
+  }, [refreshPayments])
 
-      return { ...member, payments: nextPayments }
-    }))
-  }, [memberships, setMembers])
+  const createPayment = useCallback(async (input: CreatePaymentInput) => {
+    const created = await postPayment(input)
+    setPayments((current) => [created, ...current.filter((item) => item.id !== created.id)])
 
-  const createPayment = useCallback((input: CreatePaymentInput) => {
-    const membership = memberships.find((item) => item.id === input.membershipId)
-    if (!membership) throw new Error('Select a valid membership.')
-    if (membership.status !== 'pending_payment') {
-      throw new Error('Only memberships awaiting payment can receive a payment record.')
+    // Offline records are marked succeeded by the backend in the same transaction
+    // that marks the membership paid. Reload memberships to reflect persisted state.
+    if (created.status === 'succeeded') {
+      // Payment and membership were committed atomically by the API. A refresh
+      // failure must not make the form report that the already-saved payment failed.
+      await refreshMemberships().catch(() => undefined)
+    }
+    return created
+  }, [refreshMemberships])
+
+  const cancelPendingPayment = useCallback(async (id: string, reason = '') => {
+    const cancelled = await postCancelPendingPayment(id, reason)
+    setPayments((current) => current.map((item) => item.id === id ? cancelled : item))
+    return cancelled
+  }, [])
+
+  // Payment history shown on the Member Profile is derived from persisted payment
+  // records and their membership relationship. It is never an independent data source.
+  useEffect(() => {
+    if (isLoading || membersAreLoading || membershipsAreLoading) return
+
+    const membershipById = new Map(memberships.map((item) => [item.id, item] as const))
+    const paymentsByMember = new Map<string, MemberPayment[]>()
+    for (const payment of payments) {
+      const membership = membershipById.get(payment.membershipId)
+      if (!membership) continue
+      const rows = paymentsByMember.get(membership.memberId) ?? []
+      rows.push(toMemberPayment(payment))
+      paymentsByMember.set(membership.memberId, rows)
     }
 
-    const member = members.find((item) => item.id === membership.memberId)
-    if (!member || member.archivedAt) {
-      throw new Error('The member is unavailable or archived.')
+    for (const rows of paymentsByMember.values()) {
+      rows.sort((a, b) => (b.paidAt ?? '').localeCompare(a.paidAt ?? ''))
     }
 
-    const existingBlockingPayment = payments.some((item) =>
-      item.membershipId === membership.id && (item.status === 'pending' || item.status === 'succeeded'),
-    )
-    if (existingBlockingPayment) {
-      throw new Error('This membership already has a pending or successful payment. Cancel the pending attempt before recording another payment.')
-    }
+    setMembers((current) => {
+      let changed = false
+      const next = current.map((member) => {
+        const summary = paymentsByMember.get(member.id) ?? []
+        if (samePayments(member.payments, summary)) return member
+        changed = true
+        return { ...member, payments: summary }
+      })
+      return changed ? next : current
+    })
+  }, [isLoading, membersAreLoading, membershipsAreLoading, memberships, payments, setMembers])
 
-    const now = new Date()
-    const createdAt = now.toISOString()
-    const id = `PAY-${crypto.randomUUID()}`
-    const isOnlineLink = input.method === 'online_link'
-    const payment: GymPayment = {
-      id,
-      membershipId: membership.id,
-      // Payment amount is locked to the membership's copied plan-price snapshot.
-      amountPaise: membership.pricePaise,
-      currency: 'INR',
-      method: input.method,
-      status: isOnlineLink ? 'pending' : 'succeeded',
-      provider: isOnlineLink ? 'demo' : null,
-      providerLinkId: isOnlineLink ? `demo-link-${id}` : null,
-      providerPaymentId: null,
-      paymentLinkUrl: isOnlineLink ? `https://checkout.example.test/pay/${encodeURIComponent(id)}` : null,
-      linkExpiresAt: isOnlineLink ? new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString() : null,
-      paidAt: isOnlineLink ? null : createdAt,
-      failureReason: null,
-      reference: input.reference.trim() || null,
-      notes: input.notes.trim(),
-      createdAt,
-      updatedAt: createdAt,
-    }
-
-    setPayments((current) => [payment, ...current])
-    syncMemberPayment(payment)
-    if (payment.status === 'succeeded') {
-      markMembershipPaid(membership.id, createdAt)
-    }
-    return payment
-  }, [markMembershipPaid, members, memberships, payments, syncMemberPayment])
-
-  const updatePendingPayment = useCallback((id: string, outcome: PendingPaymentOutcome, failureReason = '') => {
-    const existing = payments.find((item) => item.id === id)
-    if (!existing) throw new Error('Payment record not found.')
-    if (existing.status !== 'pending' || existing.method !== 'online_link') {
-      throw new Error('Only a pending online payment link can be updated in this demonstration.')
-    }
-    const relatedMembership = memberships.find((item) => item.id === existing.membershipId)
-    if (outcome === 'succeeded' && relatedMembership?.status !== 'pending_payment') {
-      throw new Error('This membership is no longer awaiting payment, so this payment cannot be confirmed.')
-    }
-
-    const now = new Date().toISOString()
-    const updated: GymPayment = {
-      ...existing,
-      status: outcome,
-      paidAt: outcome === 'succeeded' ? now : null,
-      failureReason: outcome === 'failed' ? (failureReason.trim() || 'Payment was not completed.') : null,
-      updatedAt: now,
-    }
-
-    setPayments((current) => current.map((item) => item.id === id ? updated : item))
-    syncMemberPayment(updated)
-    if (outcome === 'succeeded') {
-      markMembershipPaid(existing.membershipId, now)
-    }
-  }, [markMembershipPaid, memberships, payments, syncMemberPayment])
-
-  const value = useMemo(
-    () => ({ payments, createPayment, updatePendingPayment }),
-    [payments, createPayment, updatePendingPayment],
-  )
+  const value = useMemo(() => ({
+    payments,
+    isLoading,
+    loadError,
+    refreshPayments,
+    createPayment,
+    cancelPendingPayment,
+  }), [payments, isLoading, loadError, refreshPayments, createPayment, cancelPendingPayment])
 
   return <PaymentsContext.Provider value={value}>{children}</PaymentsContext.Provider>
 }

@@ -1,6 +1,6 @@
 import type { PaymentMethod, PaymentState } from '@/pages/members/types'
 
-/** Frontend payment model. Money is consistently represented in paise. */
+/** Frontend payment model. All monetary values are integer paise. */
 export type GymPayment = {
   id: string
   membershipId: string
@@ -28,8 +28,6 @@ export type CreatePaymentInput = {
   notes: string
 }
 
-export type PendingPaymentOutcome = 'succeeded' | 'failed' | 'expired' | 'cancelled'
-
 export const paymentMethodLabels: Record<PaymentMethod, string> = {
   cash: 'Cash',
   upi: 'UPI',
@@ -37,7 +35,7 @@ export const paymentMethodLabels: Record<PaymentMethod, string> = {
   bank_transfer: 'Bank transfer',
   cheque: 'Cheque',
   other: 'Other',
-  online_link: 'Online payment link',
+  online_link: 'Online payment request',
 }
 
 export const paymentStatusLabels: Record<PaymentState, string> = {

@@ -53,6 +53,8 @@ export type Member = {
   emergencyContactPhone: string
   emergencyContactRelation: string
   photoPath: string | null
+  photoSizeBytes?: number | null
+  photoUpdatedAt?: string | null
   healthNotes: string
   healthConsentAt: string | null
   whatsappOptIn: boolean

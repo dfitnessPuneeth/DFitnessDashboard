@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   Building2,
   Clock3,
@@ -7,10 +7,14 @@ import {
   RotateCcw,
   Save,
   ShieldCheck,
+  Cloud,
+  RefreshCw,
+  Link2,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useSettings } from './settings-context'
 import { formatSettingsUpdatedAt, toGymSettingsInput, type GymSettingsInput } from './types'
+import { beginGoogleDriveConnection, fetchGoogleDriveStatus, type GoogleDriveStatus } from './google-drive-api'
 
 const inputClass = 'mt-1.5 h-11 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none transition placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-primary/15'
 const textareaClass = 'mt-1.5 min-h-24 w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm text-foreground outline-none transition placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-primary/15'
@@ -49,30 +53,165 @@ function Field({ label, htmlFor, children, hint }: {
   )
 }
 
+function GoogleDriveConnectionCard() {
+  const [driveStatus, setDriveStatus] = useState<GoogleDriveStatus | null>(null)
+  const [isLoadingDrive, setIsLoadingDrive] = useState(true)
+  const [isConnectingDrive, setIsConnectingDrive] = useState(false)
+  const [driveError, setDriveError] = useState('')
+  const [driveSuccess, setDriveSuccess] = useState('')
+  const popupRef = useRef<Window | null>(null)
+  const popupPollRef = useRef<number | null>(null)
+
+  async function refreshDriveStatus() {
+    try {
+      const value = await fetchGoogleDriveStatus()
+      setDriveStatus(value)
+      setDriveError('')
+    } catch (error) {
+      setDriveError(error instanceof Error ? error.message : 'Unable to check Google Drive connection.')
+    } finally {
+      setIsLoadingDrive(false)
+    }
+  }
+
+  useEffect(() => {
+    void refreshDriveStatus()
+  }, [])
+
+  useEffect(() => {
+    const listener = (event: MessageEvent) => {
+      const apiBase = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api/v1'
+      let apiOrigin = ''
+      try { apiOrigin = new URL(apiBase).origin } catch { return }
+      if (event.origin !== apiOrigin || event.source !== popupRef.current) return
+      const data = event.data as { type?: string; status?: string; message?: string } | null
+      if (data?.type !== 'dfitness-google-drive-oauth') return
+      popupRef.current = null
+      if (popupPollRef.current !== null) window.clearInterval(popupPollRef.current)
+      popupPollRef.current = null
+      setIsConnectingDrive(false)
+      if (data.status === 'success') {
+        setDriveSuccess(data.message || 'Google Drive connected successfully.')
+        setDriveError('')
+        void refreshDriveStatus()
+      } else {
+        setDriveError(data.message || 'Google Drive connection was not completed.')
+      }
+    }
+    window.addEventListener('message', listener)
+    return () => {
+      window.removeEventListener('message', listener)
+      if (popupPollRef.current !== null) window.clearInterval(popupPollRef.current)
+    }
+  }, [])
+
+  async function connectDrive() {
+    setIsConnectingDrive(true)
+    setDriveError('')
+    setDriveSuccess('')
+    // Open synchronously from the click event so browser popup blockers allow it.
+    const popup = window.open('about:blank', 'dfitness-google-drive-oauth', 'popup=yes,width=620,height=760')
+    if (!popup) {
+      setIsConnectingDrive(false)
+      setDriveError('Your browser blocked the Google sign-in popup. Allow pop-ups for this DFitness address and try again.')
+      return
+    }
+    popupRef.current = popup
+    try {
+      const response = await beginGoogleDriveConnection()
+      popup.location.href = response.authorization_url
+      // Poll as a fallback for browsers that suppress window.opener across Google domains.
+      popupPollRef.current = window.setInterval(() => {
+        if (!popup.closed) return
+        if (popupPollRef.current !== null) window.clearInterval(popupPollRef.current)
+        popupPollRef.current = null
+        popupRef.current = null
+        setIsConnectingDrive(false)
+        void fetchGoogleDriveStatus().then((value) => {
+          setDriveStatus(value)
+          if (value.connected) {
+            setDriveSuccess(`Connected to ${value.account_email || 'Google Drive'}.`)
+            setDriveError('')
+          } else {
+            setDriveError('Google Drive authorization was not completed. You can try again.')
+          }
+        }).catch((cause) => {
+          setDriveError(cause instanceof Error ? cause.message : 'Unable to verify Google Drive connection.')
+        })
+      }, 700)
+    } catch (error) {
+      popup.close()
+      popupRef.current = null
+      if (popupPollRef.current !== null) window.clearInterval(popupPollRef.current)
+      popupPollRef.current = null
+      setIsConnectingDrive(false)
+      setDriveError(error instanceof Error ? error.message : 'Unable to start Google Drive connection.')
+    }
+  }
+
+  return (
+    <SectionCard title="Google Drive storage" description="Connect the same Google account used by the DFitness gym owner. Member profile photos will be stored in a private DFitness folder." icon={Cloud}>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          {isLoadingDrive ? (
+            <p className="text-sm text-muted-foreground">Checking Google Drive connection…</p>
+          ) : driveStatus?.connected ? (
+            <>
+              <p className="text-sm font-semibold text-emerald-700">Connected to Google Drive</p>
+              <p className="mt-1 text-sm text-foreground">{driveStatus.account_email}</p>
+              <p className="mt-1 text-xs text-muted-foreground">Private folder: {driveStatus.folder_name || 'DFitness Member Photos'}</p>
+            </>
+          ) : (
+            <>
+              <p className="text-sm font-semibold text-foreground">Google Drive is not connected</p>
+              <p className="mt-1 max-w-xl text-xs leading-5 text-muted-foreground">Connect your gym-owner Google account. DFitness requests access only to files created by this application, not your entire Drive.</p>
+            </>
+          )}
+        </div>
+        <button type="button" className={driveStatus?.connected ? secondaryButton : primaryButton} onClick={() => void connectDrive()} disabled={isLoadingDrive || isConnectingDrive}>
+          {isConnectingDrive ? <RefreshCw className="size-4 animate-spin" /> : <Link2 className="size-4" />}
+          {isConnectingDrive ? 'Connecting…' : driveStatus?.connected ? 'Reconnect Google Drive' : 'Connect Google Drive'}
+        </button>
+      </div>
+      {driveError ? <p role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">{driveError}</p> : null}
+      {driveSuccess ? <p role="status" className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">{driveSuccess}</p> : null}
+      <p className="mt-3 text-xs leading-5 text-muted-foreground">The Google Drive refresh token is encrypted in PostgreSQL. Photo files are private and are served through the authenticated DFitness API; no public sharing links are created.</p>
+    </SectionCard>
+  )
+}
+
 export function SettingsPage() {
-  const { settings, saveSettings } = useSettings()
+  const { settings, saveSettings, isLoading, isSaving, loadError } = useSettings()
   const [form, setForm] = useState<GymSettingsInput>(() => toGymSettingsInput(settings))
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; message: string } | null>(null)
+  const hasUserEdited = useRef(false)
   const savedForm = useMemo(() => toGymSettingsInput(settings), [settings])
   const isDirty = useMemo(() => JSON.stringify(form) !== JSON.stringify(savedForm), [form, savedForm])
 
+  useEffect(() => {
+    if (!hasUserEdited.current) setForm(savedForm)
+  }, [savedForm])
+
   function update<K extends keyof GymSettingsInput>(key: K, value: GymSettingsInput[K]) {
+    hasUserEdited.current = true
     setForm((current) => ({ ...current, [key]: value }))
     setFeedback(null)
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     try {
-      const updated = saveSettings(form)
+      const updated = await saveSettings(form)
+      hasUserEdited.current = false
       setForm(toGymSettingsInput(updated))
-      setFeedback({ kind: 'success', message: 'Your gym settings have been saved for this session.' })
+      setFeedback({ kind: 'success', message: 'Your gym settings have been saved to the database.' })
     } catch (error) {
       setFeedback({ kind: 'error', message: error instanceof Error ? error.message : 'Unable to save settings.' })
     }
   }
 
   function discardChanges() {
+    hasUserEdited.current = false
     setForm(toGymSettingsInput(settings))
     setFeedback(null)
   }
@@ -91,10 +230,17 @@ export function SettingsPage() {
         </div>
       </div>
 
-      <div className="flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50/70 p-4 text-sky-900">
-        <Info className="mt-0.5 size-4 shrink-0" />
-        <div className="text-xs leading-5"><p className="font-semibold">Demo configuration</p><p className="mt-0.5 text-sky-800">Settings are currently held in application memory and reset when the page is refreshed. Database persistence will be connected with the backend.</p></div>
-      </div>
+      {loadError ? (
+        <div role="alert" className="flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50/70 p-4 text-rose-900">
+          <Info className="mt-0.5 size-4 shrink-0" />
+          <div className="text-xs leading-5"><p className="font-semibold">Unable to load saved settings</p><p className="mt-0.5 text-rose-800">{loadError}</p><p className="mt-1 text-rose-800">Check that the backend is running, then refresh this page before editing.</p></div>
+        </div>
+      ) : (
+        <div className="flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50/70 p-4 text-sky-900">
+          <Info className="mt-0.5 size-4 shrink-0" />
+          <div className="text-xs leading-5"><p className="font-semibold">Database-backed configuration</p><p className="mt-0.5 text-sky-800">Gym profile and reminder timing are stored in PostgreSQL. Timezone and currency remain fixed to Asia/Kolkata and INR.</p></div>
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} className="space-y-5">
         <SectionCard title="Gym profile" description="Basic details used to identify your gym in the dashboard and future member communications." icon={Building2}>
@@ -130,6 +276,8 @@ export function SettingsPage() {
           </div>
         </SectionCard>
 
+        <GoogleDriveConnectionCard />
+
         <SectionCard title="Regional defaults" description="These defaults match the date and currency formatting currently used throughout this India-focused release." icon={MapPin}>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="rounded-lg border border-border bg-muted/30 p-4">
@@ -154,7 +302,7 @@ export function SettingsPage() {
 
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <button type="button" className={secondaryButton} onClick={discardChanges} disabled={!isDirty}><RotateCcw className="size-4" />Discard changes</button>
-          <button type="submit" className={primaryButton} disabled={!isDirty}><Save className="size-4" />Save settings</button>
+          <button type="submit" className={primaryButton} disabled={!isDirty || isLoading || isSaving || Boolean(loadError)}><Save className="size-4" />{isSaving ? 'Saving…' : isLoading ? 'Loading…' : 'Save settings'}</button>
         </div>
       </form>
     </div>

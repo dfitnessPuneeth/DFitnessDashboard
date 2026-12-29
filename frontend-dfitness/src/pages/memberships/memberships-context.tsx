@@ -2,126 +2,88 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from 'react'
 import { useMembers } from '@/pages/members/members-context'
-import { usePlans } from '@/pages/plans/plans-context'
-import { formatPlanDuration } from '@/pages/plans/types'
-import type { MemberMembership } from '@/pages/members/types'
-import { initialMemberships } from './mock-data'
+import { mergeLatestMembershipsIntoMembers } from './membership-summary'
+import { fetchAllMemberships, postMembership, postMembershipCancellation } from './memberships-api'
 import type { CreateMembershipInput, GymMembership } from './types'
-import { calculateMembershipEndDate } from './types'
 
 type MembershipsContextValue = {
   memberships: GymMembership[]
-  createMembership: (input: CreateMembershipInput) => GymMembership
-  cancelMembership: (id: string, reason: string) => void
-  markMembershipPaid: (id: string, paidAt: string) => void
+  isLoading: boolean
+  loadError: string | null
+  refreshMemberships: () => Promise<void>
+  createMembership: (input: CreateMembershipInput) => Promise<GymMembership>
+  cancelMembership: (id: string, reason: string) => Promise<GymMembership>
 }
 
 const MembershipsContext = createContext<MembershipsContextValue | null>(null)
 
 export function MembershipsProvider({ children }: { children: ReactNode }) {
-  const [memberships, setMemberships] = useState<GymMembership[]>(initialMemberships)
-  const { members, setMembers } = useMembers()
-  const { plans } = usePlans()
+  const [memberships, setMemberships] = useState<GymMembership[]>([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const { members, setMembers, isLoading: membersAreLoading } = useMembers()
 
-  const createMembership = useCallback((input: CreateMembershipInput) => {
-    const member = members.find((item) => item.id === input.memberId)
-    if (!member || member.archivedAt) {
-      throw new Error('Select an existing, non-archived member.')
+  const refreshMemberships = useCallback(async () => {
+    setIsLoading(true)
+    setLoadError(null)
+    try {
+      const result = await fetchAllMemberships()
+      setMemberships(result)
+      // Synchronize immediately when possible; the effect below retries after
+      // MembersProvider finishes loading if this request resolves first.
+      setMembers((current) => mergeLatestMembershipsIntoMembers(current, result))
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Unable to load memberships.'
+      setLoadError(message)
+      throw cause
+    } finally {
+      setIsLoading(false)
     }
-
-    const plan = plans.find((item) => item.id === input.planId && item.isActive)
-    if (!plan) {
-      throw new Error('Select an active plan. Inactive plans cannot be used for new memberships.')
-    }
-
-    const endDate = calculateMembershipEndDate(input.startDate, plan.durationValue, plan.durationUnit)
-    const overlapping = memberships.some((item) =>
-      item.memberId === input.memberId &&
-      item.status !== 'cancelled' &&
-      item.startDate <= endDate &&
-      item.endDate >= input.startDate,
-    )
-
-    if (overlapping && !input.overlapAcknowledged) {
-      throw new Error('Acknowledge the overlapping membership before continuing.')
-    }
-
-    const now = new Date().toISOString()
-    const membership: GymMembership = {
-      id: `membership-${crypto.randomUUID()}`,
-      memberId: member.id,
-      planId: plan.id,
-      // These are deliberately copied from the selected plan as an immutable snapshot.
-      planName: plan.name,
-      durationValue: plan.durationValue,
-      durationUnit: plan.durationUnit,
-      pricePaise: plan.pricePaise,
-      startDate: input.startDate,
-      endDate,
-      status: 'pending_payment',
-      overlapAcknowledged: input.overlapAcknowledged,
-      paidAt: null,
-      cancelledAt: null,
-      cancellationReason: null,
-      notes: input.notes.trim(),
-      createdAt: now,
-      updatedAt: now,
-    }
-
-    setMemberships((current) => [membership, ...current])
-
-    const memberMembership: MemberMembership = {
-      id: membership.id,
-      planName: membership.planName,
-      durationLabel: formatPlanDuration(membership.durationValue, membership.durationUnit),
-      startDate: membership.startDate,
-      endDate: membership.endDate,
-      pricePaise: membership.pricePaise,
-      status: 'pending_payment',
-    }
-    setMembers((current) => current.map((item) =>
-      item.id === member.id ? { ...item, membership: memberMembership } : item,
-    ))
-
-    return membership
-  }, [members, memberships, plans, setMembers])
-
-  const cancelMembership = useCallback((id: string, reason: string) => {
-    const now = new Date().toISOString()
-    setMemberships((current) => current.map((item) =>
-      item.id === id
-        ? { ...item, status: 'cancelled', cancelledAt: now, cancellationReason: reason.trim() || null, updatedAt: now }
-        : item,
-    ))
-    setMembers((current) => current.map((member) =>
-      member.membership?.id === id
-        ? { ...member, membership: { ...member.membership, status: 'cancelled' } }
-        : member,
-    ))
   }, [setMembers])
 
-  const markMembershipPaid = useCallback((id: string, paidAt: string) => {
-    setMemberships((current) => current.map((item) =>
-      item.id === id && item.status === 'pending_payment'
-        ? { ...item, status: 'paid', paidAt, updatedAt: paidAt }
-        : item,
-    ))
-    setMembers((current) => current.map((member) =>
-      member.membership?.id === id
-        ? { ...member, membership: { ...member.membership, status: 'paid' } }
-        : member,
-    ))
-  }, [setMembers])
+  useEffect(() => {
+    void refreshMemberships().catch(() => undefined)
+  }, [refreshMemberships])
 
-  const value = useMemo(
-    () => ({ memberships, createMembership, cancelMembership, markMembershipPaid }),
-    [memberships, createMembership, cancelMembership, markMembershipPaid],
-  )
+  const createMembership = useCallback(async (input: CreateMembershipInput) => {
+    const created = await postMembership(input)
+    const nextMemberships = [created, ...memberships.filter((item) => item.id !== created.id)]
+    setMemberships(nextMemberships)
+    setMembers((current) => mergeLatestMembershipsIntoMembers(current, nextMemberships))
+    return created
+  }, [memberships, setMembers])
+
+  const cancelMembership = useCallback(async (id: string, reason: string) => {
+    const cancelled = await postMembershipCancellation(id, reason)
+    const nextMemberships = memberships.map((item) => item.id === id ? cancelled : item)
+    setMemberships(nextMemberships)
+    setMembers((current) => mergeLatestMembershipsIntoMembers(current, nextMemberships))
+    return cancelled
+  }, [memberships, setMembers])
+
+  // Keep member-facing summaries synchronized with persisted memberships.
+  // `members` is a dependency intentionally: MembersProvider loads independently,
+  // so this effect must rerun if member data arrives after membership data.
+  useEffect(() => {
+    if (isLoading || membersAreLoading) return
+
+    setMembers((current) => mergeLatestMembershipsIntoMembers(current, memberships))
+  }, [isLoading, memberships, members, membersAreLoading, setMembers])
+
+  const value = useMemo(() => ({
+    memberships,
+    isLoading,
+    loadError,
+    refreshMemberships,
+    createMembership,
+    cancelMembership,
+  }), [memberships, isLoading, loadError, refreshMemberships, createMembership, cancelMembership])
 
   return <MembershipsContext.Provider value={value}>{children}</MembershipsContext.Provider>
 }

@@ -159,6 +159,7 @@ function MembershipWizard() {
   const [notes, setNotes] = useState('')
   const [overlapAcknowledged, setOverlapAcknowledged] = useState(false)
   const [error, setError] = useState('')
+  const [isSaving, setIsSaving] = useState(false)
 
   const eligibleMembers = members.filter((member) => !member.archivedAt)
   const activePlans = plans.filter((plan) => plan.isActive)
@@ -184,7 +185,7 @@ function MembershipWizard() {
     setStep((current) => Math.max(0, current - 1))
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
     if (!selectedMember || !selectedPlan || !startDate) {
@@ -195,11 +196,14 @@ function MembershipWizard() {
       setError('Review the overlapping membership and acknowledge it before creating this membership.')
       return
     }
+    setIsSaving(true)
     try {
-      const created = createMembership({ memberId, planId, startDate, overlapAcknowledged, notes })
+      const created = await createMembership({ memberId, planId, startDate, overlapAcknowledged, notes })
       navigate(`/memberships/${created.id}`)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not create membership.')
+    } finally {
+      setIsSaving(false)
     }
   }
 
@@ -217,7 +221,7 @@ function MembershipWizard() {
         {step === 3 ? <div className="space-y-4"><div><h2 className="text-lg font-semibold text-foreground">Review membership</h2><p className="mt-1 text-sm text-muted-foreground">Confirm the details before creating the pending membership.</p></div><div className="rounded-xl border border-border divide-y divide-border"><div className="flex items-center justify-between gap-3 p-4"><span className="text-sm text-muted-foreground">Member</span><span className="text-right text-sm font-semibold text-foreground">{selectedMember?.fullName ?? '—'}</span></div><div className="flex items-center justify-between gap-3 p-4"><span className="text-sm text-muted-foreground">Plan</span><span className="text-right text-sm font-semibold text-foreground">{selectedPlan?.name ?? '—'}</span></div><div className="flex items-center justify-between gap-3 p-4"><span className="text-sm text-muted-foreground">Duration</span><span className="text-right text-sm font-semibold text-foreground">{selectedPlan ? formatPlanDuration(selectedPlan.durationValue, selectedPlan.durationUnit) : '—'}</span></div><div className="flex items-center justify-between gap-3 p-4"><span className="text-sm text-muted-foreground">Membership period</span><span className="text-right text-sm font-semibold text-foreground">{formatDate(startDate)} – {endDate ? formatDate(endDate) : '—'}</span></div><div className="flex items-center justify-between gap-3 p-4"><span className="text-sm text-muted-foreground">Amount</span><span className="text-right text-lg font-bold text-foreground">{selectedPlan ? formatPlanPrice(selectedPlan.pricePaise) : '—'}</span></div><div className="flex items-center justify-between gap-3 p-4"><span className="text-sm text-muted-foreground">Initial status</span><span className="rounded-full bg-orange-50 px-2.5 py-1 text-xs font-semibold text-orange-700">Pending payment</span></div></div>{overlaps.length ? <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950"><input className="mt-0.5 size-4 accent-[var(--primary)]" type="checkbox" checked={overlapAcknowledged} onChange={(event) => setOverlapAcknowledged(event.target.checked)} /><span><span className="block text-sm font-semibold">I acknowledge the overlapping membership dates.</span><span className="mt-1 block text-xs">I reviewed the existing membership period(s) and confirm that this new membership should still be created.</span></span></label> : null}<div className="rounded-lg bg-muted/50 p-3 text-xs text-muted-foreground">Creating a membership does not record or confirm payment. Payment will be handled separately in the Payments module.</div></div> : null}
 
         {error ? <div role="alert" className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700"><CircleAlert className="mt-0.5 size-4 shrink-0" />{error}</div> : null}
-        <div className="flex flex-col-reverse justify-between gap-2 border-t border-border pt-5 sm:flex-row">{step > 0 ? <button type="button" className={secondaryButton} onClick={previousStep}><ArrowLeft className="size-4" /> Back</button> : <button type="button" className={secondaryButton} onClick={() => navigate('/memberships')}>Cancel</button>}{step < 3 ? <button type="button" className={primaryButton} onClick={nextStep}>Continue <ArrowRight className="size-4" /></button> : <button type="submit" className={primaryButton} disabled={Boolean(overlaps.length && !overlapAcknowledged)}>Create pending membership <Check className="size-4" /></button>}</div>
+        <div className="flex flex-col-reverse justify-between gap-2 border-t border-border pt-5 sm:flex-row">{step > 0 ? <button type="button" className={secondaryButton} onClick={previousStep}><ArrowLeft className="size-4" /> Back</button> : <button type="button" className={secondaryButton} onClick={() => navigate('/memberships')}>Cancel</button>}{step < 3 ? <button type="button" className={primaryButton} onClick={nextStep}>Continue <ArrowRight className="size-4" /></button> : <button type="submit" className={primaryButton} disabled={isSaving || Boolean(overlaps.length && !overlapAcknowledged)}>{isSaving ? 'Creating membership…' : 'Create pending membership'} {!isSaving ? <Check className="size-4" /> : null}</button>}</div>
       </form>
     </div>
   </section>
@@ -227,18 +231,29 @@ function MembershipDetails({ membership }: { membership: GymMembership }) {
   const { members } = useMembers()
   const { navigate } = useDashboardNavigation()
   const { cancelMembership } = useMemberships()
+  const [cancelError, setCancelError] = useState('')
+  const [isCancelling, setIsCancelling] = useState(false)
   const member = members.find((item) => item.id === membership.memberId)
   const status = getStatus(membership)
 
-  function handleCancel() {
+  async function handleCancel() {
     if (!window.confirm('Cancel this membership? This action will update the membership status.')) return
     const reason = window.prompt('Optional cancellation reason:')
     if (reason === null) return
-    cancelMembership(membership.id, reason)
+    setCancelError('')
+    setIsCancelling(true)
+    try {
+      await cancelMembership(membership.id, reason)
+    } catch (cause) {
+      setCancelError(cause instanceof Error ? cause.message : 'Could not cancel this membership.')
+    } finally {
+      setIsCancelling(false)
+    }
   }
 
   return <section className="mx-auto flex min-h-full w-full max-w-5xl flex-col gap-6 p-4 pb-10 sm:p-6 lg:p-8">
-    <div className="flex flex-wrap items-center justify-between gap-3"><button type="button" className="inline-flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground" onClick={() => navigate('/memberships')}><ArrowLeft className="size-4" /> Back to memberships</button>{membership.status !== 'cancelled' ? <button type="button" className={`${secondaryButton} text-rose-700 hover:bg-rose-50`} onClick={handleCancel}><XCircle className="size-4" /> Cancel membership</button> : null}</div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><button type="button" className="inline-flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground" onClick={() => navigate('/memberships')}><ArrowLeft className="size-4" /> Back to memberships</button>{membership.status !== 'cancelled' ? <button type="button" className={`${secondaryButton} text-rose-700 hover:bg-rose-50`} onClick={handleCancel} disabled={isCancelling}><XCircle className="size-4" /> {isCancelling ? 'Cancelling…' : 'Cancel membership'}</button> : null}</div>
+    {cancelError ? <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{cancelError}</div> : null}
     <div className="rounded-2xl border border-border bg-card p-5 shadow-sm sm:p-7"><div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between"><div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Membership details</p><h1 className="mt-2 text-2xl font-bold tracking-tight text-foreground">{membership.planName}</h1><p className="mt-1 text-sm text-muted-foreground">Membership ID: {membership.id}</p></div><StatusBadge status={status} /></div><div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><div className="rounded-xl bg-muted/40 p-4"><p className="text-xs text-muted-foreground">Member</p><p className="mt-1 font-semibold text-foreground">{member?.fullName ?? 'Unknown member'}</p><p className="mt-1 text-xs text-muted-foreground">{member?.phone ?? 'No phone available'}</p></div><div className="rounded-xl bg-muted/40 p-4"><p className="text-xs text-muted-foreground">Plan duration</p><p className="mt-1 font-semibold text-foreground">{formatPlanDuration(membership.durationValue, membership.durationUnit)}</p></div><div className="rounded-xl bg-muted/40 p-4"><p className="text-xs text-muted-foreground">Membership price</p><p className="mt-1 font-semibold text-foreground">{formatINRFromPaise(membership.pricePaise)}</p></div><div className="rounded-xl bg-muted/40 p-4"><p className="text-xs text-muted-foreground">Payment state</p><p className="mt-1 font-semibold text-foreground">{membership.status.replaceAll('_', ' ')}</p></div></div></div>
     <div className="grid gap-5 lg:grid-cols-2"><section className="rounded-xl border border-border bg-card p-5"><h2 className="font-semibold text-foreground">Membership period</h2><div className="mt-4 grid grid-cols-2 gap-3"><div className="rounded-lg bg-muted/40 p-3"><CalendarDays className="size-4 text-muted-foreground" /><p className="mt-2 text-xs text-muted-foreground">Start date</p><p className="mt-1 text-sm font-semibold text-foreground">{formatDate(membership.startDate)}</p></div><div className="rounded-lg bg-muted/40 p-3"><CalendarDays className="size-4 text-muted-foreground" /><p className="mt-2 text-xs text-muted-foreground">End date</p><p className="mt-1 text-sm font-semibold text-foreground">{formatDate(membership.endDate)}</p></div></div><div className="mt-4 flex items-start gap-2 text-xs text-muted-foreground"><Clock3 className="mt-0.5 size-4 shrink-0" />Dates are stored as calendar dates in the gym's Asia/Kolkata timezone.</div></section><section className="rounded-xl border border-border bg-card p-5"><h2 className="font-semibold text-foreground">Record information</h2><dl className="mt-4 space-y-3 text-sm"><div className="flex justify-between gap-4"><dt className="text-muted-foreground">Created</dt><dd className="text-right font-medium text-foreground">{formatDate(membership.createdAt)}</dd></div><div className="flex justify-between gap-4"><dt className="text-muted-foreground">Payment confirmed</dt><dd className="text-right font-medium text-foreground">{membership.paidAt ? formatDate(membership.paidAt) : 'Not paid'}</dd></div><div className="flex justify-between gap-4"><dt className="text-muted-foreground">Overlap acknowledged</dt><dd className="text-right font-medium text-foreground">{membership.overlapAcknowledged ? 'Yes' : 'No'}</dd></div><div className="flex justify-between gap-4"><dt className="text-muted-foreground">Cancellation date</dt><dd className="text-right font-medium text-foreground">{membership.cancelledAt ? formatDate(membership.cancelledAt) : '—'}</dd></div></dl></section></div>
     <section className="rounded-xl border border-border bg-card p-5"><h2 className="font-semibold text-foreground">Notes</h2><p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{membership.notes || 'No notes recorded for this membership.'}</p>{membership.cancellationReason ? <div className="mt-4 rounded-lg bg-rose-50 p-3"><p className="text-xs font-semibold text-rose-700">Cancellation reason</p><p className="mt-1 text-sm text-rose-800">{membership.cancellationReason}</p></div> : null}</section>
@@ -254,11 +269,37 @@ function NotFoundMembership() {
 
 export function MembershipsPage() {
   const { pathname } = useDashboardNavigation()
-  const { memberships } = useMemberships()
+  const {
+    memberships,
+    isLoading: membershipsLoading,
+    loadError: membershipsError,
+    refreshMemberships,
+  } = useMemberships()
+  const {
+    isLoading: membersLoading,
+    loadError: membersError,
+    refreshMembers,
+  } = useMembers()
+  const {
+    isLoading: plansLoading,
+    loadError: plansError,
+    refreshPlans,
+  } = usePlans()
+
   const segments = pathname.split('/').filter(Boolean)
   const id = segments[1] ?? ''
   const isCreate = id === 'new'
   const selected = memberships.find((item) => item.id === id)
+  const loading = membershipsLoading || membersLoading || plansLoading
+  const loadError = membershipsError || membersError || plansError
+
+  if (loading) {
+    return <section className="mx-auto flex min-h-[60vh] max-w-lg items-center justify-center p-8 text-center text-sm text-muted-foreground">Loading memberships and related records…</section>
+  }
+
+  if (loadError) {
+    return <section className="mx-auto flex min-h-[60vh] max-w-lg flex-col items-center justify-center gap-3 p-8 text-center"><h1 className="text-lg font-semibold text-foreground">Unable to load membership data</h1><p role="alert" className="text-sm text-rose-700">{loadError}</p><button type="button" className={primaryButton} onClick={() => { void Promise.all([refreshMemberships(), refreshMembers(), refreshPlans()]).catch(() => undefined) }}>Retry</button></section>
+  }
 
   if (isCreate) return <MembershipWizard />
   if (id) return selected ? <MembershipDetails membership={selected} /> : <NotFoundMembership />

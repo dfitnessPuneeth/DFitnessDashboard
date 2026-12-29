@@ -1,0 +1,11 @@
+Firebase auth TypeScript fix
+
+Extract this ZIP into:
+D:\DFitness\DFitnessDashboard
+
+Allow the included file to overwrite the existing file. This patch only fixes:
+- TS18047: captures the non-null Firebase Auth instance before the async auth-state callback.
+- TS6133: removes the unused authError destructuring in GymAuthGate (the error remains available and displayed in LoginPanel).
+
+Then run from frontend-dfitness:
+  npm run build

@@ -1,6 +1,6 @@
 export type ReminderStatus = 'queued' | 'sent' | 'delivered' | 'read' | 'failed' | 'skipped'
 
-/** Mirrors whatsapp_reminders. Provider delivery is simulated in this frontend-only module. */
+/** Mirrors whatsapp_reminders. Delivery states are written only by server-side provider events. */
 export type GymReminder = {
   id: string
   membershipId: string
@@ -38,4 +38,3 @@ export const reminderStatusStyles: Record<ReminderStatus, string> = {
   skipped: 'border-slate-200 bg-slate-100 text-slate-600',
 }
 
-export type ReminderDeliveryOutcome = 'delivered' | 'read' | 'failed'

@@ -1,21 +1,25 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import {
   Archive,
   ArrowLeft,
   ArrowRight,
   BadgeCheck,
   CalendarDays,
+  Camera,
   Check,
   ChevronDown,
   CircleAlert,
   Clock3,
   Eye,
+  ImagePlus,
   Mail,
   MapPin,
   Pencil,
   Phone,
   Plus,
   Search,
+  Trash2,
+  X,
   ShieldCheck,
   UserPlus,
   Users,
@@ -23,6 +27,7 @@ import {
 } from 'lucide-react'
 import { useDashboardNavigation } from '@/components/watermelon/capitalio-dashboard/components/capitalio/navigation'
 import { useMembers } from './members-context'
+import { fetchMemberPhoto } from './members-api'
 import {
   formatDate,
   formatGoal,
@@ -115,12 +120,184 @@ function StatCard({
   )
 }
 
-function MemberAvatar({ name, size = 'md' }: { name: string; size?: 'sm' | 'md' | 'lg' }) {
-  const dimensions = size === 'lg' ? 'size-14 text-base' : size === 'sm' ? 'size-8 text-[10px]' : 'size-10 text-xs'
+function MemberAvatar({
+  name,
+  memberId,
+  photoPath,
+  size = 'md',
+}: {
+  name: string
+  memberId?: string
+  photoPath?: string | null
+  size?: 'sm' | 'md' | 'lg'
+}) {
+  const [photoUrl, setPhotoUrl] = useState<string | null>(null)
+  const dimensions = size === 'lg' ? 'size-16 text-base' : size === 'sm' ? 'size-8 text-[10px]' : 'size-10 text-xs'
+
+  useEffect(() => {
+    let active = true
+    let objectUrl: string | null = null
+    setPhotoUrl(null)
+    if (!memberId || !photoPath) return () => { active = false }
+
+    void fetchMemberPhoto(memberId).then((blob) => {
+      if (!active) return
+      objectUrl = URL.createObjectURL(blob)
+      setPhotoUrl(objectUrl)
+    }).catch(() => {
+      if (active) setPhotoUrl(null)
+    })
+
+    return () => {
+      active = false
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [memberId, photoPath])
+
   return (
-    <span className={`flex shrink-0 items-center justify-center rounded-xl bg-primary/15 font-semibold text-primary ${dimensions}`}>
-      {getInitials(name)}
+    <span className={`flex shrink-0 items-center justify-center overflow-hidden rounded-xl bg-primary/15 font-semibold text-primary ${dimensions}`}>
+      {photoUrl ? <img src={photoUrl} alt={`${name} profile`} className="h-full w-full object-cover" /> : getInitials(name)}
     </span>
+  )
+}
+
+function MemberPhotoPicker({
+  member,
+  selectedFile,
+  removeExisting,
+  onFileChange,
+  onRemoveExisting,
+  onUndoRemove,
+}: {
+  member?: Member
+  selectedFile: File | null
+  removeExisting: boolean
+  onFileChange: (file: File | null) => void
+  onRemoveExisting: () => void
+  onUndoRemove: () => void
+}) {
+  const inputRef = useRef<HTMLInputElement>(null)
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const [cameraStream, setCameraStream] = useState<MediaStream | null>(null)
+  const [cameraError, setCameraError] = useState('')
+  const [capturing, setCapturing] = useState(false)
+
+  useEffect(() => {
+    if (!selectedFile) {
+      setPreviewUrl(null)
+      return
+    }
+    const url = URL.createObjectURL(selectedFile)
+    setPreviewUrl(url)
+    return () => URL.revokeObjectURL(url)
+  }, [selectedFile])
+
+  useEffect(() => {
+    if (videoRef.current && cameraStream) {
+      videoRef.current.srcObject = cameraStream
+      void videoRef.current.play().catch(() => undefined)
+    }
+    return () => cameraStream?.getTracks().forEach((track) => track.stop())
+  }, [cameraStream])
+
+  async function startCamera() {
+    setCameraError('')
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError('Camera access is unavailable. Use localhost or HTTPS, or upload a photo instead.')
+      return
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 1280 } },
+        audio: false,
+      })
+      setCameraStream(stream)
+    } catch (cause) {
+      const name = cause instanceof Error ? cause.name : ''
+      setCameraError(name === 'NotAllowedError'
+        ? 'Camera permission was denied. Allow camera access in your browser settings or upload a photo.'
+        : 'Unable to open the camera. Check that a camera is connected and not being used by another app.')
+    }
+  }
+
+  function capturePhoto() {
+    const video = videoRef.current
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      setCameraError('Camera is still starting. Please try again in a moment.')
+      return
+    }
+    setCapturing(true)
+    const side = Math.min(video.videoWidth, video.videoHeight)
+    const sx = Math.floor((video.videoWidth - side) / 2)
+    const sy = Math.floor((video.videoHeight - side) / 2)
+    const canvas = document.createElement('canvas')
+    canvas.width = 512
+    canvas.height = 512
+    const context = canvas.getContext('2d')
+    if (!context) {
+      setCapturing(false)
+      setCameraError('Unable to capture this photo. Please try uploading an image instead.')
+      return
+    }
+    context.drawImage(video, sx, sy, side, side, 0, 0, 512, 512)
+    canvas.toBlob((blob) => {
+      setCapturing(false)
+      if (!blob) {
+        setCameraError('The browser could not create the photo. Please try again.')
+        return
+      }
+      onFileChange(new File([blob], 'member-profile.webp', { type: 'image/webp', lastModified: Date.now() }))
+      setCameraStream(null)
+      setCameraError('')
+    }, 'image/webp', 0.82)
+  }
+
+  function selectFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    if (file.size > 5 * 1024 * 1024) {
+      setCameraError('Choose an image smaller than 5 MB.')
+      return
+    }
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setCameraError('Use a JPEG, PNG or WebP image.')
+      return
+    }
+    onFileChange(file)
+    setCameraError('')
+  }
+
+  const hasCurrentPhoto = Boolean(member?.photoPath && !removeExisting)
+
+  return (
+    <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+      <div className="flex size-24 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-muted">
+        {previewUrl ? <img src={previewUrl} alt="Selected member profile preview" className="h-full w-full object-cover" /> : member && hasCurrentPhoto ? <MemberAvatar name={member.fullName} memberId={member.id} photoPath={member.photoPath} size="lg" /> : <Users className="size-8 text-muted-foreground" />}
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap gap-2">
+          <input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={selectFile} />
+          <button type="button" className={secondaryButton} onClick={() => inputRef.current?.click()}><ImagePlus className="size-4" /> Upload photo</button>
+          <button type="button" className={secondaryButton} onClick={() => { setCameraError(''); void startCamera() }}><Camera className="size-4" /> Click picture</button>
+          {selectedFile ? <button type="button" className={secondaryButton} onClick={() => onFileChange(null)}><X className="size-4" /> Discard selection</button> : null}
+          {!selectedFile && hasCurrentPhoto ? <button type="button" className={`${secondaryButton} text-rose-700`} onClick={onRemoveExisting}><Trash2 className="size-4" /> Remove photo</button> : null}
+          {removeExisting ? <button type="button" className={secondaryButton} onClick={onUndoRemove}>Keep current photo</button> : null}
+        </div>
+        <p className="mt-2 text-xs text-muted-foreground">JPEG, PNG or WebP · Original up to 5 MB · Stored as compressed 512 × 512 WebP (maximum 200 KB).</p>
+        {cameraError ? <p role="alert" className="mt-2 text-xs text-rose-600">{cameraError}</p> : null}
+        {cameraStream ? (
+          <div className="mt-3 max-w-sm rounded-xl border border-border bg-muted p-3">
+            <video ref={videoRef} autoPlay playsInline muted className="aspect-square w-full rounded-lg bg-black object-cover" />
+            <div className="mt-3 flex gap-2">
+              <button type="button" className={primaryButton} onClick={capturePhoto} disabled={capturing}><Camera className="size-4" /> {capturing ? 'Capturing…' : 'Capture photo'}</button>
+              <button type="button" className={secondaryButton} onClick={() => setCameraStream(null)}>Cancel</button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </div>
   )
 }
 
@@ -260,7 +437,7 @@ function MembersDirectory({
                   <tr key={member.id} className="transition-colors hover:bg-muted/30">
                     <td className="px-5 py-3.5">
                       <button type="button" className="group flex items-center gap-3 text-left" onClick={() => onView(member)}>
-                        <MemberAvatar name={member.fullName} />
+                        <MemberAvatar name={member.fullName} memberId={member.id} photoPath={member.photoPath} />
                         <span className="min-w-0">
                           <span className="block max-w-48 truncate text-sm font-semibold text-foreground group-hover:text-primary">{member.fullName}</span>
                           <span className="mt-0.5 block text-xs text-muted-foreground">Joined {formatDate(member.joinedAt)}</span>
@@ -374,12 +551,14 @@ function MemberFormPage({
   onCancel,
 }: {
   member?: Member
-  onSave: (values: MemberFormValues) => void
+  onSave: (values: MemberFormValues, photoFile: File | null, removePhoto: boolean) => Promise<void>
   onCancel: () => void
 }) {
   const [values, setValues] = useState<MemberFormValues>(() => member ? memberToFormValues(member) : emptyFormValues())
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [photoFile, setPhotoFile] = useState<File | null>(null)
+  const [removePhoto, setRemovePhoto] = useState(false)
 
   function update<K extends keyof MemberFormValues>(key: K, value: MemberFormValues[K]) {
     setValues((current) => ({ ...current, [key]: value }))
@@ -392,7 +571,7 @@ function MemberFormPage({
     }))
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
     const digits = values.phone.replace(/\D/g, '')
@@ -414,7 +593,13 @@ function MemberFormPage({
       return
     }
     setSaving(true)
-    onSave({ ...values, phone: `+91${digits}`, emergencyContactPhone: emergencyDigits ? `+91${emergencyDigits}` : '' })
+    try {
+      await onSave({ ...values, phone: `+91${digits}`, emergencyContactPhone: emergencyDigits ? `+91${emergencyDigits}` : '' }, photoFile, removePhoto)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to save this member. Please try again.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -433,6 +618,17 @@ function MemberFormPage({
             <Field label="Gender"><select className={selectClass} value={values.gender} onChange={(event) => update('gender', event.target.value as Gender | '')}><option value="">Select gender</option><option value="male">Male</option><option value="female">Female</option><option value="other">Other</option><option value="prefer_not_to_say">Prefer not to say</option></select></Field>
             <Field label="Address"><input className={inputClass} value={values.address} onChange={(event) => update('address', event.target.value)} placeholder="Area, city" maxLength={500} /></Field>
           </div>
+        </SectionCard>
+
+        <SectionCard title="Profile picture" description="Optional. Upload a photo or capture one using your device camera.">
+          <MemberPhotoPicker
+            member={member}
+            selectedFile={photoFile}
+            removeExisting={removePhoto}
+            onFileChange={(file) => { setPhotoFile(file); if (file) setRemovePhoto(false) }}
+            onRemoveExisting={() => setRemovePhoto(true)}
+            onUndoRemove={() => setRemovePhoto(false)}
+          />
         </SectionCard>
 
         <SectionCard title="Fitness information" description="Optional physical measurements and one or more workout goals.">
@@ -522,7 +718,7 @@ function MemberProfilePage({
 
       <div className="rounded-xl border border-border bg-card p-5 shadow-sm sm:p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-          <MemberAvatar name={member.fullName} size="lg" />
+          <MemberAvatar name={member.fullName} memberId={member.id} photoPath={member.photoPath} size="lg" />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2"><h1 className="text-2xl font-bold tracking-tight text-foreground">{member.fullName}</h1><StatusBadge status={status} /></div>
             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground"><span className="inline-flex items-center gap-1.5"><Phone className="size-3.5" />{member.phone}</span>{member.email ? <span className="inline-flex items-center gap-1.5"><Mail className="size-3.5" />{member.email}</span> : null}</div>
@@ -595,68 +791,84 @@ function NotFoundMember({ onBack }: { onBack: () => void }) {
 
 export function MembersPage() {
   const { pathname, navigate } = useDashboardNavigation()
-  const { members, setMembers } = useMembers()
+  const {
+    members,
+    isLoading,
+    loadError,
+    refreshMembers,
+    createMember,
+    updateMember,
+    archiveMember,
+    restoreMember,
+    uploadPhoto,
+    removePhoto,
+  } = useMembers()
+  const [actionError, setActionError] = useState('')
   const segments = pathname.split('/').filter(Boolean)
   const memberId = segments[1] ?? ''
   const isCreate = memberId === 'new'
   const isEdit = segments[2] === 'edit'
   const selectedMember = members.find((member) => member.id === memberId)
 
-  function handleCreate(values: MemberFormValues) {
-    const member: Member = {
-      id: `mem-${crypto.randomUUID()}`,
-      fullName: values.fullName.trim(),
-      phone: values.phone,
-      email: values.email.trim(),
-      dateOfBirth: values.dateOfBirth,
-      gender: values.gender,
-      heightCm: values.heightCm ? Number(values.heightCm) : null,
-      weightKg: values.weightKg ? Number(values.weightKg) : null,
-      goals: values.goals,
-      address: values.address.trim(),
-      emergencyContactName: values.emergencyContactName.trim(),
-      emergencyContactPhone: values.emergencyContactPhone,
-      emergencyContactRelation: values.emergencyContactRelation.trim(),
-      photoPath: null,
-      healthNotes: values.healthConsent ? values.healthNotes.trim() : '',
-      healthConsentAt: values.healthConsent && values.healthNotes.trim() ? new Date().toISOString() : null,
-      whatsappOptIn: values.whatsappOptIn,
-      whatsappOptInAt: values.whatsappOptIn ? new Date().toISOString() : null,
-      archivedAt: null,
-      joinedAt: getGymToday(),
-      membership: null,
-      payments: [],
+  async function handleCreate(values: MemberFormValues, photoFile: File | null) {
+    setActionError('')
+    const member = await createMember(values)
+    if (photoFile) {
+      try {
+        await uploadPhoto(member.id, photoFile)
+      } catch (cause) {
+        setActionError(`Member created, but the profile photo could not be saved: ${cause instanceof Error ? cause.message : 'Please try again from Edit member.'}`)
+      }
     }
-    setMembers((current) => [member, ...current])
     navigate(`/members/${member.id}`)
   }
 
-  function handleUpdate(values: MemberFormValues) {
+  async function handleUpdate(values: MemberFormValues, photoFile: File | null, removeExistingPhoto: boolean) {
     if (!selectedMember) return
-    setMembers((current) => current.map((member) => member.id !== selectedMember.id ? member : {
-      ...member,
-      fullName: values.fullName.trim(), phone: values.phone, email: values.email.trim(),
-      dateOfBirth: values.dateOfBirth, gender: values.gender,
-      heightCm: values.heightCm ? Number(values.heightCm) : null,
-      weightKg: values.weightKg ? Number(values.weightKg) : null,
-      goals: values.goals, address: values.address.trim(),
-      emergencyContactName: values.emergencyContactName.trim(),
-      emergencyContactPhone: values.emergencyContactPhone,
-      emergencyContactRelation: values.emergencyContactRelation.trim(),
-      healthNotes: values.healthConsent ? values.healthNotes.trim() : '',
-      healthConsentAt: values.healthConsent && values.healthNotes.trim() ? member.healthConsentAt ?? new Date().toISOString() : null,
-      whatsappOptIn: values.whatsappOptIn,
-      whatsappOptInAt: values.whatsappOptIn ? member.whatsappOptInAt ?? new Date().toISOString() : null,
-    }))
-    navigate(`/members/${selectedMember.id}`)
+    setActionError('')
+    const member = await updateMember(selectedMember.id, values)
+    try {
+      if (photoFile) await uploadPhoto(member.id, photoFile)
+      else if (removeExistingPhoto) await removePhoto(member.id)
+    } catch (cause) {
+      setActionError(`Member details were saved, but the profile photo change failed: ${cause instanceof Error ? cause.message : 'Please try again.'}`)
+    }
+    navigate(`/members/${member.id}`)
   }
 
-  function toggleArchive(member: Member) {
-    const nextArchivedAt = member.archivedAt ? null : new Date().toISOString()
+  async function toggleArchive(member: Member) {
     const verb = member.archivedAt ? 'restore' : 'archive'
     if (!window.confirm(`Are you sure you want to ${verb} ${member.fullName}?`)) return
-    setMembers((current) => current.map((item) => item.id === member.id ? { ...item, archivedAt: nextArchivedAt } : item))
-    if (!member.archivedAt) navigate('/members')
+    setActionError('')
+    try {
+      if (member.archivedAt) {
+        await restoreMember(member.id)
+      } else {
+        await archiveMember(member.id)
+        navigate('/members')
+      }
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : `Unable to ${verb} this member.`)
+    }
+  }
+
+  if (isLoading) {
+    return (
+      <section className="mx-auto flex min-h-[60vh] w-full max-w-7xl items-center justify-center p-8">
+        <p className="text-sm text-muted-foreground">Loading members from GymDashboard API...</p>
+      </section>
+    )
+  }
+
+  if (loadError) {
+    return (
+      <section className="mx-auto flex min-h-[60vh] w-full max-w-lg flex-col items-center justify-center gap-3 p-8 text-center">
+        <CircleAlert className="size-8 text-rose-600" />
+        <h1 className="text-lg font-semibold text-foreground">Unable to load members</h1>
+        <p className="text-sm text-muted-foreground">{loadError}</p>
+        <button type="button" className={primaryButton} onClick={() => void refreshMembers().catch(() => undefined)}>Retry</button>
+      </section>
+    )
   }
 
   if (isCreate) {
@@ -666,16 +878,25 @@ export function MembersPage() {
   if (memberId) {
     if (!selectedMember) return <NotFoundMember onBack={() => navigate('/members')} />
     if (isEdit) return <MemberFormPage member={selectedMember} onSave={handleUpdate} onCancel={() => navigate(`/members/${selectedMember.id}`)} />
-    return <MemberProfilePage member={selectedMember} onEdit={() => navigate(`/members/${selectedMember.id}/edit`)} onArchive={() => toggleArchive(selectedMember)} />
+    return (
+      <>
+        {actionError ? <div role="alert" className="mx-auto mt-4 w-full max-w-7xl rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{actionError}</div> : null}
+        <MemberProfilePage member={selectedMember} onEdit={() => navigate(`/members/${selectedMember.id}/edit`)} onArchive={() => void toggleArchive(selectedMember)} />
+      </>
+    )
   }
 
   return (
-    <MembersDirectory
-      members={members}
-      onAdd={() => navigate('/members/new')}
-      onView={(member) => navigate(`/members/${member.id}`)}
-      onEdit={(member) => navigate(`/members/${member.id}/edit`)}
-      onArchive={toggleArchive}
-    />
+    <>
+      {actionError ? <div role="alert" className="mx-auto mt-4 w-full max-w-7xl rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{actionError}</div> : null}
+      <MembersDirectory
+        members={members}
+        onAdd={() => navigate('/members/new')}
+        onView={(member) => navigate(`/members/${member.id}`)}
+        onEdit={(member) => navigate(`/members/${member.id}/edit`)}
+        onArchive={(member) => void toggleArchive(member)}
+      />
+    </>
   )
 }
+

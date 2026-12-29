@@ -1,1 +1,1 @@
-Alembic migration scripts are stored in this directory. Do not generate the first migration until the `payments.amount_rupees` naming/unit discrepancy has been resolved against the canonical `db/schema.sql`.
+Alembic migration scripts are stored in this directory. Generate the initial revision from the empty development database with `alembic revision --autogenerate -m "initial schema"`, review the revision, then apply it with `alembic upgrade head`.

@@ -3,8 +3,12 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
 
+import { AuthenticatedGymApp } from '@/auth/gym-auth'
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <AuthenticatedGymApp>
+      <App />
+    </AuthenticatedGymApp>
   </StrictMode>,
 )

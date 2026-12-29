@@ -1,0 +1,23 @@
+GymDashboard backend Alembic preparation patch
+
+Apply this patch to the GymDashboard project root (the folder containing backend/ and frontend-dfitness/).
+Extract and overwrite the included files. Do NOT overwrite backend/.env.
+
+Included changes:
+- payment ORM uses payments.amount_paise (all monetary values are paise).
+- pg8000 is retained as the PostgreSQL driver.
+- default and example database URLs use postgresql+pg8000.
+- Alembic config placeholder uses pg8000; alembic/env.py continues to load DATABASE_URL from .env.
+- README explains initial migration generation and safe review steps.
+- scripts/verify_schema_metadata.py validates the ORM metadata registration.
+
+Important schema decision:
+The supplied DBML says payments.amount_rupees, but also states that all money is stored in paise and that the payment amount equals memberships.price_paise. This patch standardizes the ORM as amount_paise. Update the local DBML and db/schema.sql to the same column name before treating those files as canonical. The SQL file was not available here, so it could not be checked directly.
+
+After applying:
+1. Activate the backend virtual environment.
+2. Run: pip install -r requirements.txt
+3. Run: python scripts/verify_schema_metadata.py
+4. Confirm the development database is empty / intended for first migration.
+5. Run: alembic revision --autogenerate -m "initial schema"
+6. Do NOT run alembic upgrade head yet. Review the generated file first.
