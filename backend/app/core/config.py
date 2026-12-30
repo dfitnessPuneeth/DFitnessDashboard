@@ -9,6 +9,9 @@ class Settings(BaseSettings):
     debug: bool = False
     api_v1_prefix: str = "/api/v1"
     database_url: str = "postgresql+pg8000://postgres:postgres@127.0.0.1:5432/gymdashboard"
+    # Optional Alembic-only override. Keep this separate from DATABASE_URL so
+    # the app can use Neon pooled connections while migrations use direct ones.
+    migration_database_url: str | None = None
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
     firebase_project_id: str | None = None
     firebase_service_account_path: str | None = None

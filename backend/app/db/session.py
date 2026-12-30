@@ -1,12 +1,13 @@
 from collections.abc import Generator
 
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
+from app.db.connection import create_postgres_engine
 
 
-engine = create_engine(
+# DATABASE_URL is the application runtime URL. On Neon, use the pooled endpoint.
+engine = create_postgres_engine(
     settings.database_url,
     pool_pre_ping=True,
 )
