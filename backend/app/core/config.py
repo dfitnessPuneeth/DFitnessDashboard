@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
     firebase_project_id: str | None = None
     firebase_service_account_path: str | None = None
+    # Optional raw service-account JSON for hosted environments. Store as a secret.
+    firebase_service_account_json: str | None = None
     firebase_check_revoked: bool = True
     owner_signup_email: str | None = None
 

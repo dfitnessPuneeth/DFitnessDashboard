@@ -111,3 +111,47 @@ def test_deleted_firebase_user_token_returns_401(monkeypatch):
         raise AssertionError("Expected deleted Firebase user to be rejected")
     except HTTPException as exc:
         assert exc.status_code == 401
+
+
+# Service-account JSON secret parsing (does not require a live Firebase project).
+def test_parse_firebase_service_account_json_accepts_valid_object():
+    import json
+
+    expected = {
+        "type": "service_account",
+        "project_id": "dfitness-production",
+        "client_email": "firebase-admin@example.iam.gserviceaccount.com",
+        "private_key": "not-a-real-key",
+    }
+
+    result = firebase_security._parse_service_account_json(json.dumps(expected))
+
+    assert result == expected
+
+
+def test_parse_firebase_service_account_json_rejects_invalid_json():
+    try:
+        firebase_security._parse_service_account_json("not-json")
+        raise AssertionError("Expected invalid JSON to be rejected")
+    except firebase_security.FirebaseConfigurationError as exc:
+        assert "valid JSON" in str(exc)
+        assert "not-json" not in str(exc)
+
+
+def test_parse_firebase_service_account_json_rejects_non_object():
+    try:
+        firebase_security._parse_service_account_json("[]")
+        raise AssertionError("Expected non-object JSON to be rejected")
+    except firebase_security.FirebaseConfigurationError as exc:
+        assert "JSON object" in str(exc)
+
+
+def test_parse_firebase_service_account_json_requires_service_account_fields():
+    import json
+
+    try:
+        firebase_security._parse_service_account_json(json.dumps({"type": "service_account"}))
+        raise AssertionError("Expected missing credential fields to be rejected")
+    except firebase_security.FirebaseConfigurationError as exc:
+        assert "project_id" in str(exc)
+        assert "private_key" in str(exc)

@@ -1,64 +1,55 @@
-# DFitness Neon / Alembic connection patch
+# DFitness Firebase service-account JSON secret patch
 
-This patch keeps the local development database configuration intact while
-adding the connection behavior needed for Neon:
+This patch adds support for loading the Firebase Admin service-account JSON from an environment variable. It preserves the existing local `FIREBASE_SERVICE_ACCOUNT_PATH` workflow and Application Default Credentials fallback.
 
-- `DATABASE_URL` remains the application runtime URL. For Neon, use the
-  **pooled** endpoint here.
-- `MIGRATION_DATABASE_URL` is an optional Alembic-only override. For Neon, use
-  the **direct / unpooled** endpoint here.
-- Both connections use pg8000 with certificate-verified TLS for remote hosts.
-  Localhost connections do not force TLS.
-- Neon URL query parameters are removed after parsing because this project
-  supplies TLS through pg8000's `ssl_context` argument.
+## Files in this patch
 
-## Apply the patch
+- `backend/app/core/config.py`: adds `FIREBASE_SERVICE_ACCOUNT_JSON` and retains the Neon migration URL setting.
+- `backend/app/security/firebase.py`: prefers the JSON secret, validates its structure and Firebase project ID, then falls back to the existing file-path and Application Default Credentials options.
+- `backend/tests/test_firebase_auth.py`: adds tests for valid and invalid JSON secret parsing.
+- `backend/.env.example`: documents how hosted deployments should use the secret.
 
-Extract the ZIP into the existing repository root and allow these files to be
-added/replaced:
+## Apply
 
-- `backend/app/core/config.py`
-- `backend/app/db/connection.py` (new)
-- `backend/app/db/session.py`
-- `backend/alembic/env.py`
-- `backend/.env.example`
+1. Extract this ZIP into the repository root (`D:\DFitness\DFitnessDashboard`) and allow the `backend` folder to merge.
+2. Do not replace or upload your real `backend/.env` file.
+3. Review the changes with `git diff`.
+4. From the repository root, run:
 
-Do not replace your real `backend/.env` with `.env.example`. Your current local
-`.env` and local `DATABASE_URL` remain unchanged. This patch does not run any
-migrations and does not modify a database by itself.
+   ```powershell
+   git status --short
+   git diff --check
+   ```
 
-## Use the direct Neon URL for the migration
+5. Run the backend tests in your activated virtual environment:
 
-From PowerShell, in the `backend` directory with the virtual environment active,
-run the following. The connection string is entered as a hidden secure prompt,
-not written directly into command history:
+   ```powershell
+   cd backend
+   pytest tests/test_firebase_auth.py -q
+   ```
 
-```powershell
-$secure = Read-Host "Paste Neon DIRECT connection string" -AsSecureString
-$bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-try {
-    $env:MIGRATION_DATABASE_URL = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
-    alembic upgrade head
-}
-finally {
-    Remove-Item Env:MIGRATION_DATABASE_URL -ErrorAction SilentlyContinue
-    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
-    $secure.Dispose()
-}
-```
+6. Return to the repository root, commit, and push:
 
-The Alembic override is process-local and is removed even if Alembic fails.
-The normal `DATABASE_URL` from `.env` is not changed. The migration command will
-create the application's tables and enum types on the database named by the
-direct Neon URL. Do not run this until you have verified that the entered URL
-is the Neon `neondb` production branch's direct endpoint.
+   ```powershell
+   cd ..
+   git add backend/app/core/config.py backend/app/security/firebase.py backend/tests/test_firebase_auth.py backend/.env.example
+   git commit -m "Support Firebase Admin service account secret in hosted deployments"
+   git push
+   ```
 
-After a successful run, verify with the same secure-prompt block but replace
-`alembic upgrade head` with `alembic current`. Expected head:
-`20261229_03`.
+## FastAPI Cloud secret setup (after the code is deployed)
 
-## Notes
+1. In the production Firebase project, open Project settings -> Service accounts -> Firebase Admin SDK.
+2. Generate a new private key and download the JSON file.
+3. Open the JSON locally in a text editor. Copy its entire contents, including the opening and closing braces.
+4. In FastAPI Cloud, add `FIREBASE_SERVICE_ACCOUNT_JSON` and mark it as a Secret. Paste the complete JSON contents as the value. Do not add extra quotes around the JSON.
+5. Ensure `FIREBASE_PROJECT_ID` is the `project_id` from that same JSON file and matches the production Firebase web project.
+6. Remove `FIREBASE_SERVICE_ACCOUNT_PATH` from the FastAPI Cloud environment if it was set. The JSON secret takes precedence, but the cloud should not rely on a local file path.
+7. Save and redeploy the application.
+8. Keep the downloaded JSON file outside the repository, never commit it, and delete temporary copies when no longer needed.
 
-The patch uses the already-installed `pg8000` dependency; no new package is
-required. SQLAlchemy documents pg8000 TLS through `connect_args` and an
-`SSLContext`: https://docs.sqlalchemy.org/en/20/dialects/postgresql.html
+The service-account JSON is a backend-only credential. Never put it in Vercel or any `VITE_` variable, and never paste it into chat.
+
+## Local development
+
+Continue using `FIREBASE_SERVICE_ACCOUNT_PATH=./secrets/firebase-service-account.json` in your private local `backend/.env`. The JSON environment variable is optional and takes precedence only when populated.

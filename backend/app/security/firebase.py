@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,44 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 class FirebaseConfigurationError(RuntimeError):
     pass
+
+
+def _parse_service_account_json(raw_json: str) -> dict[str, Any]:
+    """Parse and minimally validate a service-account JSON secret.
+
+    The input is never included in exception messages or logs because it
+    contains a private key.
+    """
+    try:
+        service_account_info = json.loads(raw_json)
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise FirebaseConfigurationError(
+            "FIREBASE_SERVICE_ACCOUNT_JSON must contain valid JSON"
+        ) from exc
+
+    if not isinstance(service_account_info, dict):
+        raise FirebaseConfigurationError(
+            "FIREBASE_SERVICE_ACCOUNT_JSON must contain a JSON object"
+        )
+
+    required_fields = ("type", "project_id", "client_email", "private_key")
+    missing_fields = [
+        field for field in required_fields
+        if not isinstance(service_account_info.get(field), str)
+        or not service_account_info[field].strip()
+    ]
+    if missing_fields:
+        raise FirebaseConfigurationError(
+            "FIREBASE_SERVICE_ACCOUNT_JSON is missing required service-account fields: "
+            + ", ".join(missing_fields)
+        )
+
+    if service_account_info["type"] != "service_account":
+        raise FirebaseConfigurationError(
+            "FIREBASE_SERVICE_ACCOUNT_JSON must be a service-account credential"
+        )
+
+    return service_account_info
 
 
 def _firebase_app():
@@ -33,8 +72,22 @@ def _firebase_app():
     if not project_id:
         raise FirebaseConfigurationError("FIREBASE_PROJECT_ID is not configured")
 
+    service_account_json = settings.firebase_service_account_json
     service_account_path = settings.firebase_service_account_path
-    if service_account_path:
+
+    if service_account_json and service_account_json.strip():
+        service_account_info = _parse_service_account_json(service_account_json)
+        credential_project_id = service_account_info["project_id"]
+        if credential_project_id != project_id:
+            raise FirebaseConfigurationError(
+                "FIREBASE_SERVICE_ACCOUNT_JSON belongs to a different Firebase project "
+                "than FIREBASE_PROJECT_ID"
+            )
+        try:
+            credential = credentials.Certificate(service_account_info)
+        except Exception as exc:
+            raise FirebaseConfigurationError("Firebase service-account JSON is invalid") from exc
+    elif service_account_path:
         path = Path(service_account_path).expanduser()
         if not path.is_absolute():
             path = Path.cwd() / path
