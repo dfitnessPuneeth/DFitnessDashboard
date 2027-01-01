@@ -1,3 +1,4 @@
+
 from collections.abc import Generator
 
 from sqlalchemy.orm import Session, sessionmaker
@@ -6,9 +7,12 @@ from app.core.config import settings
 from app.db.connection import create_postgres_engine
 
 
-# DATABASE_URL is the application runtime URL. On Neon, use the pooled endpoint.
+# MonsterASP PostgreSQL uses PgBouncer transaction pooling.
 engine = create_postgres_engine(
     settings.database_url,
+    pool_size=2,
+    max_overflow=1,
+    pool_timeout=30,
     pool_pre_ping=True,
 )
 
