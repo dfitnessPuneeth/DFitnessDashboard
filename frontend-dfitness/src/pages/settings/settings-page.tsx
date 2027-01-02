@@ -229,7 +229,7 @@ export function SettingsPage() {
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Configuration</p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-foreground">Gym settings</h1>
-          <p className="mt-1.5 max-w-2xl text-sm leading-6 text-muted-foreground">Manage your gym profile and the default timing for membership expiry reminders.</p>
+          <p className="mt-1.5 max-w-2xl text-sm leading-6 text-muted-foreground">Manage your gym profile, admission fee and membership expiry reminders.</p>
         </div>
         <div className="text-xs text-muted-foreground sm:text-right">
           <p className="font-medium text-foreground">Last updated</p>
