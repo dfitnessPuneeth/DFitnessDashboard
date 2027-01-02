@@ -3,6 +3,7 @@ import {
   Building2,
   Clock3,
   Info,
+  IndianRupee,
   MapPin,
   RotateCcw,
   Save,
@@ -257,6 +258,28 @@ export function SettingsPage() {
             <Field label="Gym address" htmlFor="gym-address" hint="Optional. Add the full address for reference.">
               <textarea id="gym-address" className={textareaClass} rows={3} value={form.address} onChange={(event) => update('address', event.target.value)} placeholder="Street, area, city, state, PIN code" />
             </Field>
+          </div>
+        </SectionCard>
+
+        <SectionCard title="Admission fee" description="Set the default amount that can optionally be added when recording a member's payment." icon={IndianRupee}>
+          <div className="max-w-md">
+            <Field label="Default admission fee" htmlFor="admission-fee" hint="Enter 0 when the gym does not charge an admission fee. The fee is applied only when the owner selects it while recording a payment.">
+              <div className="relative">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">₹</span>
+                <input
+                  id="admission-fee"
+                  className={`${inputClass} pl-8`}
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  inputMode="decimal"
+                  value={(form.admissionFeePaise / 100).toFixed(2)}
+                  onChange={(event) => update('admissionFeePaise', Math.round(Number(event.target.value) * 100))}
+                  required
+                />
+              </div>
+            </Field>
+            <p className="mt-2 text-xs text-muted-foreground">Current default: {new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(form.admissionFeePaise / 100)}. Changing this setting will not modify previously recorded payments.</p>
           </div>
         </SectionCard>
 
