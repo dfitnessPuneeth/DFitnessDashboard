@@ -201,6 +201,8 @@ def create_payment(db: Session, payload: PaymentCreate) -> Payment:
     )
     # The fee value comes from server-side gym settings, never from browser-supplied money.
     total_amount_paise = membership.price + admission_fee_paise
+    if total_amount_paise > 9_007_199_254_740_991:
+        raise PaymentValidationError("The total payment amount exceeds the supported INR limit.")
     payment = Payment(
         membership_id=membership.id,
         amount_paise=total_amount_paise,
