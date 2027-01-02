@@ -44,9 +44,15 @@ def upgrade() -> None:
         "payments",
         "admission_fee_paise >= 0",
     )
+    op.create_check_constraint(
+        "payment_amount_covers_admission_fee",
+        "payments",
+        "amount_paise >= admission_fee_paise",
+    )
 
 
 def downgrade() -> None:
+    op.drop_constraint("payment_amount_covers_admission_fee", "payments", type_="check")
     op.drop_constraint("admission_fee_paise_nonnegative", "payments", type_="check")
     op.drop_column("payments", "admission_fee_paise")
     op.drop_constraint("admission_fee_paise_nonnegative", "gym_settings", type_="check")
