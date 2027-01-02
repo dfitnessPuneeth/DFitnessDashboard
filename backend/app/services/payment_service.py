@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.owner_context import current_owner_id
 from app.models.audit import AuditLog
 from app.models.catalog import Membership
+from app.models.gym import GymSetting
 from app.models.enums import MembershipStatus, NotificationType, PaymentMethod, PaymentStatus
 from app.models.member import Member
 from app.models.messaging import OwnerNotification
@@ -45,6 +46,7 @@ def _payment_snapshot(payment: Payment) -> dict:
         "id": str(payment.id),
         "membership_id": str(payment.membership_id),
         "amount_paise": payment.amount_paise,
+        "admission_fee_paise": payment.admission_fee_paise,
         "currency": payment.currency.strip(),
         "method": payment.method.value,
         "status": payment.status.value,
@@ -191,10 +193,18 @@ def create_payment(db: Session, payload: PaymentCreate) -> Payment:
 
     now = _now_utc()
     is_online = payload.method == PaymentMethod.online_link
+    gym_settings = db.scalar(select(GymSetting).where(GymSetting.id == 1))
+    admission_fee_paise = (
+        int(gym_settings.admission_fee_paise)
+        if payload.charge_admission_fee and gym_settings is not None
+        else 0
+    )
+    # The fee value comes from server-side gym settings, never from browser-supplied money.
+    total_amount_paise = membership.price + admission_fee_paise
     payment = Payment(
         membership_id=membership.id,
-        # Never accept an amount from the browser. Use the immutable membership snapshot.
-        amount_paise=membership.price,
+        amount_paise=total_amount_paise,
+        admission_fee_paise=admission_fee_paise,
         currency="INR",
         method=payload.method,
         status=PaymentStatus.pending if is_online else PaymentStatus.succeeded,
@@ -244,7 +254,10 @@ def create_payment(db: Session, payload: PaymentCreate) -> Payment:
             OwnerNotification(
                 type=NotificationType.payment_succeeded,
                 title="Payment received",
-                message=f"A payment of ₹{(Decimal(payment.amount_paise) / Decimal(100)):,.2f} was recorded for {membership.plan_name}.",
+                message=(
+                    f"A payment of ₹{(Decimal(payment.amount_paise) / Decimal(100)):,.2f} "
+                    f"was recorded for {membership.plan_name}."
+                ),
                 member_id=member.id,
                 membership_id=membership.id,
                 payment_id=payment.id,
