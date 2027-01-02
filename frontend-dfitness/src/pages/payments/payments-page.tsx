@@ -30,6 +30,7 @@ import { formatDate, formatINRFromPaise, getGymToday, type Member, type PaymentM
 import { useMemberships } from '@/pages/memberships/memberships-context'
 import type { GymMembership } from '@/pages/memberships/types'
 import { usePayments } from './payments-context'
+import { useSettings } from '@/pages/settings/settings-context'
 import type { CreatePaymentInput, GymPayment } from './types'
 import { formatPaymentDateTime, getPaymentMonth, paymentMethodLabels, paymentStatusLabels } from './types'
 
@@ -112,8 +113,10 @@ function PaymentDialog({
   onSave: (input: CreatePaymentInput) => Promise<GymPayment>
   onCreated: (payment: GymPayment) => void
 }) {
+  const { settings, isLoading: settingsLoading } = useSettings()
   const [membershipId, setMembershipId] = useState(memberships[0]?.id ?? '')
   const [method, setMethod] = useState<PaymentMethod>('cash')
+  const [chargeAdmissionFee, setChargeAdmissionFee] = useState(false)
   const [reference, setReference] = useState('')
   const [notes, setNotes] = useState('')
   const [error, setError] = useState('')
@@ -121,6 +124,8 @@ function PaymentDialog({
   const selectedMembership = memberships.find((item) => item.id === membershipId)
   const selectedMember = members.find((item) => item.id === selectedMembership?.memberId)
   const isOnline = method === 'online_link'
+  const admissionFeePaise = chargeAdmissionFee ? settings.admissionFeePaise : 0
+  const totalAmountPaise = (selectedMembership?.pricePaise ?? 0) + admissionFeePaise
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -129,9 +134,13 @@ function PaymentDialog({
       setError('Select a membership awaiting payment.')
       return
     }
+    if (settingsLoading) {
+      setError('Gym settings are still loading. Please try again in a moment.')
+      return
+    }
     setSaving(true)
     try {
-      const payment = await onSave({ membershipId, method, reference, notes })
+      const payment = await onSave({ membershipId, method, reference, notes, chargeAdmissionFee: chargeAdmissionFee && settings.admissionFeePaise > 0 })
       onCreated(payment)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to create the payment record.')
@@ -168,10 +177,30 @@ function PaymentDialog({
           </div>
 
           {selectedMembership ? (
-            <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
-              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Amount due · fixed from membership</p>
-              <p className="mt-1 text-2xl font-bold tracking-tight text-foreground">{formatINRFromPaise(selectedMembership.pricePaise)}</p>
-              <p className="mt-1 text-xs text-muted-foreground">The payment amount cannot be edited here.</p>
+            <div className="space-y-3 rounded-xl border border-primary/20 bg-primary/5 p-4">
+              <div className="flex items-center justify-between gap-3 text-sm">
+                <span className="text-muted-foreground">Membership amount</span>
+                <span className="font-semibold text-foreground">{formatINRFromPaise(selectedMembership.pricePaise)}</span>
+              </div>
+              {settings.admissionFeePaise > 0 ? (
+                <label className="flex cursor-pointer items-start justify-between gap-3 border-y border-primary/10 py-3">
+                  <span className="flex items-start gap-2.5">
+                    <input type="checkbox" className="mt-0.5 size-4 accent-[var(--primary)]" checked={chargeAdmissionFee} onChange={(event) => setChargeAdmissionFee(event.target.checked)} disabled={settingsLoading} />
+                    <span>
+                      <span className="block text-sm font-medium text-foreground">Apply admission fee</span>
+                      <span className="mt-0.5 block text-xs text-muted-foreground">Optional fee configured in Gym Settings</span>
+                    </span>
+                  </span>
+                  <span className="whitespace-nowrap text-sm font-medium text-foreground">{formatINRFromPaise(settings.admissionFeePaise)}</span>
+                </label>
+              ) : (
+                <p className="border-y border-primary/10 py-3 text-xs text-muted-foreground">No admission fee is configured. Only the membership amount will be collected.</p>
+              )}
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-sm font-semibold text-foreground">Total amount</span>
+                <span className="text-2xl font-bold tracking-tight text-foreground">{formatINRFromPaise(totalAmountPaise)}</span>
+              </div>
+              <p className="text-xs text-muted-foreground">The fee is saved as a separate amount snapshot. The total cannot be edited manually.</p>
             </div>
           ) : null}
 
@@ -213,7 +242,7 @@ function PaymentDialog({
 
           <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end">
             <button type="button" onClick={onClose} className={secondaryButton}>Cancel</button>
-            <button type="submit" className={primaryButton} disabled={!memberships.length || saving}>
+            <button type="submit" className={primaryButton} disabled={!memberships.length || saving || settingsLoading}>
               {isOnline ? <Link2 className="size-4" /> : <CheckCircle2 className="size-4" />}
               {saving ? 'Saving…' : isOnline ? 'Create pending payment request' : 'Record successful payment'}
             </button>
@@ -292,7 +321,7 @@ function PaymentDirectory({
       <PageHeading onCreate={onCreate} />
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Total collected" value={formatINRFromPaise(collectedTotal)} detail={`${succeeded.length} successful transactions`} icon={CircleDollarSign} />
+        <StatCard label="Total collected" value={formatINRFromPaise(collectedTotal)} detail={`${succeeded.length} successful transactions, including admission fees`} icon={CircleDollarSign} />
         <StatCard label="Collected this month" value={formatINRFromPaise(monthTotal)} detail="Successful payments in the current gym month" icon={Wallet} />
         <StatCard label="Awaiting payment" value={String(pendingCount)} detail="Pending online payment attempts" icon={Clock3} />
         <StatCard label="Failed / expired" value={String(exceptionCount)} detail="Transactions needing review" icon={AlertCircle} />
@@ -490,7 +519,9 @@ function PaymentDetails({
             <InfoItem label="Membership start" value={membership ? formatDate(membership.startDate) : '—'} />
             <InfoItem label="Membership end" value={membership ? formatDate(membership.endDate) : '—'} />
             <InfoItem label="Membership status" value={membership?.status.replaceAll('_', ' ') ?? '—'} />
-            <InfoItem label="Amount snapshot" value={membership ? formatINRFromPaise(membership.pricePaise) : '—'} />
+            <InfoItem label="Membership amount" value={membership ? formatINRFromPaise(membership.pricePaise) : '—'} />
+            <InfoItem label="Admission fee" value={formatINRFromPaise(payment.admissionFeePaise)} />
+            <InfoItem label="Total payment" value={formatINRFromPaise(payment.amountPaise)} />
           </div>
         </section>
 
