@@ -34,6 +34,18 @@ def _now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _calculate_payment_amounts(
+    membership_price_paise: int,
+    configured_admission_fee_paise: int,
+    charge_admission_fee: bool,
+) -> tuple[int, int]:
+    admission_fee_paise = configured_admission_fee_paise if charge_admission_fee else 0
+    total_amount_paise = membership_price_paise + admission_fee_paise
+    if admission_fee_paise < 0 or total_amount_paise > 9_007_199_254_740_991:
+        raise PaymentValidationError("The total payment amount exceeds the supported INR limit.")
+    return total_amount_paise, admission_fee_paise
+
+
 def _get_payment_or_raise(db: Session, payment_id: UUID) -> Payment:
     payment = db.scalar(select(Payment).where(Payment.id == payment_id))
     if payment is None:
@@ -200,15 +212,12 @@ def create_payment(db: Session, payload: PaymentCreate) -> Payment:
         raise PaymentValidationError(
             "Gym settings are unavailable. Reload settings before applying the admission fee."
         )
-    admission_fee_paise = (
-        int(gym_settings.admission_fee_paise)
-        if payload.charge_admission_fee and gym_settings is not None
-        else 0
-    )
     # The fee value comes from server-side gym settings, never from browser-supplied money.
-    total_amount_paise = membership.price + admission_fee_paise
-    if total_amount_paise > 9_007_199_254_740_991:
-        raise PaymentValidationError("The total payment amount exceeds the supported INR limit.")
+    total_amount_paise, admission_fee_paise = _calculate_payment_amounts(
+        membership.price,
+        int(gym_settings.admission_fee_paise) if gym_settings is not None else 0,
+        payload.charge_admission_fee,
+    )
     payment = Payment(
         membership_id=membership.id,
         amount_paise=total_amount_paise,
