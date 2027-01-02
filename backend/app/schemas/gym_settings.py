@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 
 _EMAIL_PATTERN = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+_MAX_SAFE_PAISE = 9_007_199_254_740_991
 
 
 class GymSettingsUpdate(BaseModel):
@@ -17,7 +18,7 @@ class GymSettingsUpdate(BaseModel):
     phone: str | None = Field(default=None, max_length=40)
     email: str | None = Field(default=None, max_length=254)
     reminder_days_before: int | None = Field(default=None, ge=0, le=30)
-    admission_fee_paise: int | None = Field(default=None, ge=0)
+    admission_fee_paise: int | None = Field(default=None, ge=0, le=_MAX_SAFE_PAISE)
 
     @field_validator("name")
     @classmethod
