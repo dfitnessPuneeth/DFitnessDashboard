@@ -286,7 +286,7 @@ export function SettingsPage() {
                     setFeedback(null)
                     if (value === '') {
                       update('admissionFeePaise', 0)
-                    } else if (/^\\d*(?:\\.\\d{0,2})?$/.test(value) && Number.isFinite(Number(value))) {
+                    } else if (/^\d*(?:\.\d{0,2})?$/.test(value) && Number.isFinite(Number(value))) {
                       update('admissionFeePaise', Math.round(Number(value) * 100))
                     }
                   }}
