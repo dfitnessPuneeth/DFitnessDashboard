@@ -113,7 +113,7 @@ function PaymentDialog({
   onSave: (input: CreatePaymentInput) => Promise<GymPayment>
   onCreated: (payment: GymPayment) => void
 }) {
-  const { settings, isLoading: settingsLoading } = useSettings()
+  const { settings, isLoading: settingsLoading, loadError: settingsLoadError } = useSettings()
   const [membershipId, setMembershipId] = useState(memberships[0]?.id ?? '')
   const [method, setMethod] = useState<PaymentMethod>('cash')
   const [chargeAdmissionFee, setChargeAdmissionFee] = useState(false)
@@ -134,8 +134,10 @@ function PaymentDialog({
       setError('Select a membership awaiting payment.')
       return
     }
-    if (settingsLoading) {
-      setError('Gym settings are still loading. Please try again in a moment.')
+    if (settingsLoading || settingsLoadError) {
+      setError(settingsLoading
+        ? 'Gym settings are still loading. Please try again in a moment.'
+        : 'Gym settings could not be loaded. Refresh the page before recording this payment so the configured admission fee is not missed.')
       return
     }
     setSaving(true)
@@ -175,6 +177,12 @@ function PaymentDialog({
             {selectedMembership && selectedMember ? <p className="mt-1.5 text-xs text-muted-foreground">{selectedMember.phone} · Membership period {formatDate(selectedMembership.startDate)} – {formatDate(selectedMembership.endDate)}</p> : null}
             {!memberships.length ? <p className="mt-2 rounded-lg bg-muted/60 p-3 text-xs leading-5 text-muted-foreground">There are no memberships currently available for a new payment. Create a membership first, or cancel an existing pending online link before recording an alternative payment.</p> : null}
           </div>
+
+          {settingsLoadError ? (
+            <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs leading-5 text-rose-800">
+              Gym settings could not be loaded. Payment recording is disabled until the configured admission fee can be verified. Refresh the page to retry.
+            </div>
+          ) : null}
 
           {selectedMembership ? (
             <div className="space-y-3 rounded-xl border border-primary/20 bg-primary/5 p-4">
@@ -242,7 +250,7 @@ function PaymentDialog({
 
           <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end">
             <button type="button" onClick={onClose} className={secondaryButton}>Cancel</button>
-            <button type="submit" className={primaryButton} disabled={!memberships.length || saving || settingsLoading}>
+            <button type="submit" className={primaryButton} disabled={!memberships.length || saving || settingsLoading || Boolean(settingsLoadError)}>
               {isOnline ? <Link2 className="size-4" /> : <CheckCircle2 className="size-4" />}
               {saving ? 'Saving…' : isOnline ? 'Create pending payment request' : 'Record successful payment'}
             </button>
@@ -405,7 +413,7 @@ function PaymentDirectory({
                     <td className="px-4 py-3.5 text-sm text-muted-foreground">{payment.reference ?? payment.id}</td>
                     <td className="px-4 py-3.5"><span className="inline-flex items-center gap-2 text-sm text-foreground"><MethodIcon className="size-4 text-muted-foreground" />{paymentMethodLabels[payment.method]}</span></td>
                     <td className="px-4 py-3.5 text-sm text-muted-foreground">{formatPaymentDateTime(payment.createdAt)}</td>
-                    <td className="px-4 py-3.5 text-sm font-semibold text-foreground">{formatINRFromPaise(payment.amountPaise)}</td>
+                    <td className="px-4 py-3.5 text-sm font-semibold text-foreground"><span>{formatINRFromPaise(payment.amountPaise)}</span>{payment.admissionFeePaise > 0 ? <span className="mt-0.5 block text-[11px] font-normal text-muted-foreground">Includes {formatINRFromPaise(payment.admissionFeePaise)} admission fee</span> : null}</td>
                     <td className="px-4 py-3.5"><StatusBadge status={payment.status} /></td>
                     <td className="px-4 py-3.5 text-right"><button type="button" className={iconButton} title="View payment" aria-label={`View payment ${payment.id}`} onClick={() => onView(payment)}><ExternalLink className="size-4" /></button></td>
                   </tr>
