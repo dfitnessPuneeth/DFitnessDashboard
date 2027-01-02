@@ -275,9 +275,10 @@ export function SettingsPage() {
                 <input
                   id="admission-fee"
                   className={`${inputClass} pl-8`}
-                  type="text"
-                  inputMode="decimal"
-                  pattern="\\d+(?:\\.\\d{1,2})?"
+                  type="number"
+                  min={0}
+                  max="90071992547409.91"
+                  step="0.01"
                   value={admissionFeeInput}
                   onChange={(event) => {
                     const value = event.target.value
