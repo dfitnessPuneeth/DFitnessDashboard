@@ -63,3 +63,8 @@ def test_accepts_positive_admission_fee_in_paise() -> None:
 def test_rejects_invalid_admission_fee(fee: int) -> None:
     with pytest.raises(ValidationError):
         GymSettingsUpdate(admission_fee_paise=fee)
+
+
+def test_rejects_null_admission_fee() -> None:
+    with pytest.raises(ValidationError):
+        GymSettingsUpdate(admission_fee_paise=None)
