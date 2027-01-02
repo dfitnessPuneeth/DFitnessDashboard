@@ -15,6 +15,7 @@ class Payment(Base):
     __table_args__ = (
         CheckConstraint("amount_paise > 0", name="amount_positive"),
         CheckConstraint("admission_fee_paise >= 0", name="admission_fee_paise_nonnegative"),
+        CheckConstraint("amount_paise >= admission_fee_paise", name="payment_amount_covers_admission_fee"),
         CheckConstraint("(status = 'succeeded') = (paid_at IS NOT NULL)", name="paid_at_matches_status"),
         CheckConstraint("method = 'online_link' OR status IN ('succeeded', 'cancelled')", name="offline_payment_status"),
         Index("payments_one_success_key", "membership_id", unique=True, postgresql_where=text("status = 'succeeded'")),
