@@ -193,7 +193,13 @@ def create_payment(db: Session, payload: PaymentCreate) -> Payment:
 
     now = _now_utc()
     is_online = payload.method == PaymentMethod.online_link
-    gym_settings = db.scalar(select(GymSetting).where(GymSetting.id == 1))
+    gym_settings = db.scalar(
+        select(GymSetting).where(GymSetting.id == 1).with_for_update()
+    )
+    if payload.charge_admission_fee and gym_settings is None:
+        raise PaymentValidationError(
+            "Gym settings are unavailable. Reload settings before applying the admission fee."
+        )
     admission_fee_paise = (
         int(gym_settings.admission_fee_paise)
         if payload.charge_admission_fee and gym_settings is not None
