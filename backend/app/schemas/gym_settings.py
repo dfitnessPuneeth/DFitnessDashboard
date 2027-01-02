@@ -17,6 +17,7 @@ class GymSettingsUpdate(BaseModel):
     phone: str | None = Field(default=None, max_length=40)
     email: str | None = Field(default=None, max_length=254)
     reminder_days_before: int | None = Field(default=None, ge=0, le=30)
+    admission_fee_paise: int | None = Field(default=None, ge=0)
 
     @field_validator("name")
     @classmethod
@@ -53,4 +54,5 @@ class GymSettingsRead(BaseModel):
     timezone: str
     currency: str
     reminder_days_before: int
+    admission_fee_paise: int
     updated_at: datetime
