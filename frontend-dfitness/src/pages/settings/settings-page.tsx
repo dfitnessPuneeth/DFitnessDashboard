@@ -184,13 +184,17 @@ function GoogleDriveConnectionCard() {
 export function SettingsPage() {
   const { settings, saveSettings, isLoading, isSaving, loadError } = useSettings()
   const [form, setForm] = useState<GymSettingsInput>(() => toGymSettingsInput(settings))
+  const [admissionFeeInput, setAdmissionFeeInput] = useState(() => (settings.admissionFeePaise / 100).toFixed(2))
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; message: string } | null>(null)
   const hasUserEdited = useRef(false)
   const savedForm = useMemo(() => toGymSettingsInput(settings), [settings])
   const isDirty = useMemo(() => JSON.stringify(form) !== JSON.stringify(savedForm), [form, savedForm])
 
   useEffect(() => {
-    if (!hasUserEdited.current) setForm(savedForm)
+    if (!hasUserEdited.current) {
+      setForm(savedForm)
+      setAdmissionFeeInput((savedForm.admissionFeePaise / 100).toFixed(2))
+    }
   }, [savedForm])
 
   function update<K extends keyof GymSettingsInput>(key: K, value: GymSettingsInput[K]) {
@@ -205,6 +209,7 @@ export function SettingsPage() {
       const updated = await saveSettings(form)
       hasUserEdited.current = false
       setForm(toGymSettingsInput(updated))
+      setAdmissionFeeInput((updated.admissionFeePaise / 100).toFixed(2))
       setFeedback({ kind: 'success', message: 'Your gym settings have been saved to the database.' })
     } catch (error) {
       setFeedback({ kind: 'error', message: error instanceof Error ? error.message : 'Unable to save settings.' })
@@ -214,6 +219,7 @@ export function SettingsPage() {
   function discardChanges() {
     hasUserEdited.current = false
     setForm(toGymSettingsInput(settings))
+    setAdmissionFeeInput((settings.admissionFeePaise / 100).toFixed(2))
     setFeedback(null)
   }
 
@@ -269,12 +275,22 @@ export function SettingsPage() {
                 <input
                   id="admission-fee"
                   className={`${inputClass} pl-8`}
-                  type="number"
-                  min={0}
-                  step="0.01"
+                  type="text"
                   inputMode="decimal"
-                  value={(form.admissionFeePaise / 100).toFixed(2)}
-                  onChange={(event) => update('admissionFeePaise', Math.round(Number(event.target.value) * 100))}
+                  pattern="\\d+(?:\\.\\d{1,2})?"
+                  value={admissionFeeInput}
+                  onChange={(event) => {
+                    const value = event.target.value
+                    setAdmissionFeeInput(value)
+                    hasUserEdited.current = true
+                    setFeedback(null)
+                    if (value === '') {
+                      update('admissionFeePaise', 0)
+                    } else if (/^\\d*(?:\\.\\d{0,2})?$/.test(value) && Number.isFinite(Number(value))) {
+                      update('admissionFeePaise', Math.round(Number(value) * 100))
+                    }
+                  }}
+                  onBlur={() => setAdmissionFeeInput((form.admissionFeePaise / 100).toFixed(2))}
                   required
                 />
               </div>
